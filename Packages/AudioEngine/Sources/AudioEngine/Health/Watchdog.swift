@@ -17,6 +17,8 @@ actor Watchdog {
 
     private var tracks: [String: Track] = [:]
     private var rebuilds: [String: [ContinuousClock.Instant]] = [:]
+    /// Rebuilds since the session last captured sound, and when the latest was.
+    private var sinceSound: [String: (count: Int, latest: ContinuousClock.Instant)] = [:]
 
     init(
         reconciler: Reconciler,
@@ -38,12 +40,14 @@ actor Watchdog {
         let sessions = await reconciler.running
         guard !sessions.isEmpty else {
             tracks.removeAll()
+            sinceSound.removeAll()
             return [:]
         }
         let moment = now()
         let playing = audioDevices()
         let identities = Set(sessions.map(\.spec.identity))
         tracks = tracks.filter { identities.contains($0.key) }
+        sinceSound = sinceSound.filter { identities.contains($0.key) }
         var observed: [String: SessionHealth] = [:]
 
         for session in sessions {
@@ -60,13 +64,16 @@ actor Watchdog {
             if health.inputPeak > 0 || !audioExpected { track.lastSound = moment }
             track.callbacks = health.callbacks
             tracks[identity] = track
+            if health.inputPeak > 0 { sinceSound[identity] = nil }
 
             let recent = (rebuilds[identity] ?? []).filter { $0.duration(to: moment) < .seconds(60) }
             rebuilds[identity] = recent
             let observation = WatchdogObservation(
                 secondsSinceCallbacksAdvanced: track.lastAdvance.duration(to: moment).seconds,
                 secondsSilentWhileAudioExpected: audioExpected ? track.lastSound.duration(to: moment).seconds : 0,
-                rebuildsInLastMinute: recent.count
+                rebuildsInLastMinute: recent.count,
+                rebuildsSinceSound: sinceSound[identity]?.count ?? 0,
+                secondsSinceLastRebuild: sinceSound[identity].map { $0.latest.duration(to: moment).seconds } ?? .infinity
             )
 
             switch policy(observation) {
@@ -75,6 +82,7 @@ actor Watchdog {
             case .rebuild:
                 Log.watchdog.error("rebuild \(identity, privacy: .public): no callbacks for \(observation.secondsSinceCallbacksAdvanced) s, silent for \(observation.secondsSilentWhileAudioExpected) s, \(recent.count) rebuild(s) in the last minute")
                 rebuilds[identity] = recent + [moment]
+                sinceSound[identity] = ((sinceSound[identity]?.count ?? 0) + 1, moment)
                 rebuiltInLastTick.append(identity)
                 // The fresh session starts with a fresh grace period.
                 tracks[identity] = Track(callbacks: 0, lastAdvance: moment, lastSound: moment)

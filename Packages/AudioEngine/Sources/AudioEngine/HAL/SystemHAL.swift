@@ -6,15 +6,16 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
     // Listener state is touched only on `listenerQueue`.
     private let listenerQueue = DispatchQueue(label: "hal.listeners")
     private var continuation: AsyncStream<HALEvent>.Continuation?
-    private var registered: [(object: AudioObjectID, address: AudioObjectPropertyAddress, block: AudioObjectPropertyListenerBlock)] = []
+    private var systemListeners: [Listener] = []
+    private var deviceListeners: [Listener] = []
 
     public init() {}
 
     deinit {
-        for entry in registered {
-            var address = entry.address
-            AudioObjectRemovePropertyListenerBlock(entry.object, &address, listenerQueue, entry.block)
-        }
+        let all = systemListeners + deviceListeners
+        all.forEach { $0.remove() }
+        // A notification already on its way must still find its listener.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10) { _ = all }
     }
 
     // MARK: Snapshot
@@ -198,29 +199,38 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
     }
 
     private func registerAll() {
-        for entry in registered {
-            var address = entry.address
-            AudioObjectRemovePropertyListenerBlock(entry.object, &address, listenerQueue, entry.block)
-        }
-        registered.removeAll()
-
-        let system = AudioObject.system
-        for selector in [
-            kAudioHardwarePropertyDevices,
-            kAudioHardwarePropertyDefaultOutputDevice,
-            kAudioHardwarePropertyDefaultInputDevice,
-            kAudioHardwarePropertyDefaultSystemOutputDevice,
-        ] {
-            listen(system, AudioObject.address(selector)) { [weak self] in
-                // A default may have moved: follow it with the per-device listeners.
-                self?.registerAll()
-                self?.continuation?.yield(.topologyChanged)
+        if systemListeners.isEmpty {
+            let system = AudioObject.system
+            for selector in [
+                kAudioHardwarePropertyDevices,
+                kAudioHardwarePropertyDefaultOutputDevice,
+                kAudioHardwarePropertyDefaultInputDevice,
+                kAudioHardwarePropertyDefaultSystemOutputDevice,
+            ] {
+                listen(system, AudioObject.address(selector), into: &systemListeners) { [weak self] in
+                    // A default may have moved: follow it with the per-device listeners.
+                    self?.registerDeviceListeners()
+                    self?.continuation?.yield(.topologyChanged)
+                }
+            }
+            listen(system, AudioObject.address(kAudioHardwarePropertyServiceRestarted), into: &systemListeners) {
+                [weak self] in
+                self?.registerDeviceListeners()
+                self?.continuation?.yield(.serviceRestarted)
             }
         }
-        listen(system, AudioObject.address(kAudioHardwarePropertyServiceRestarted)) { [weak self] in
-            self?.registerAll()
-            self?.continuation?.yield(.serviceRestarted)
-        }
+        registerDeviceListeners()
+    }
+
+    /// The listeners on the two default devices. They are replaced whenever
+    /// a default may have moved; the ones on the system object never are.
+    private func registerDeviceListeners() {
+        deviceListeners.forEach { $0.remove() }
+        // A notification already on its way may still arrive for a removed
+        // listener, so its memory is kept a little longer.
+        let retired = deviceListeners
+        listenerQueue.asyncAfter(deadline: .now() + 10) { _ = retired }
+        deviceListeners.removeAll()
 
         let defaults: [(AudioObjectPropertySelector, AudioObjectPropertyScope)] = [
             (kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeOutput),
@@ -228,7 +238,7 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         ]
         for (selector, scope) in defaults {
             guard let id = try? AudioObject.get(
-                system, AudioObject.address(selector), default: AudioObjectID(kAudioObjectUnknown)
+                AudioObject.system, AudioObject.address(selector), default: AudioObjectID(kAudioObjectUnknown)
             ), id != kAudioObjectUnknown else { continue }
 
             for topology in [
@@ -236,25 +246,70 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
                 AudioObject.address(kAudioDevicePropertyNominalSampleRate),
                 AudioObject.address(kAudioDevicePropertyStreamConfiguration, scope: scope),
             ] {
-                listen(id, topology) { [weak self] in self?.continuation?.yield(.topologyChanged) }
-            }
-            for element: AudioObjectPropertyElement in [kAudioObjectPropertyElementMain, 1, 2] {
-                listen(id, AudioObject.address(kAudioDevicePropertyVolumeScalar, scope: scope, element: element)) {
-                    [weak self] in self?.continuation?.yield(.levelsChanged)
+                listen(id, topology, into: &deviceListeners) { [weak self] in
+                    self?.continuation?.yield(.topologyChanged)
                 }
             }
-            listen(id, AudioObject.address(kAudioDevicePropertyMute, scope: scope)) {
+            for element: AudioObjectPropertyElement in [kAudioObjectPropertyElementMain, 1, 2] {
+                listen(
+                    id, AudioObject.address(kAudioDevicePropertyVolumeScalar, scope: scope, element: element),
+                    into: &deviceListeners
+                ) { [weak self] in self?.continuation?.yield(.levelsChanged) }
+            }
+            listen(id, AudioObject.address(kAudioDevicePropertyMute, scope: scope), into: &deviceListeners) {
                 [weak self] in self?.continuation?.yield(.levelsChanged)
             }
         }
     }
 
-    private func listen(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, _ handler: @escaping () -> Void) {
+    private func listen(
+        _ object: AudioObjectID, _ address: AudioObjectPropertyAddress, into list: inout [Listener],
+        _ handler: @escaping () -> Void
+    ) {
         guard AudioObject.has(object, address) else { return }
-        let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
-        var mutableAddress = address
-        if AudioObjectAddPropertyListenerBlock(object, &mutableAddress, listenerQueue, block) == noErr {
-            registered.append((object, address, block))
-        }
+        let listener = Listener(object: object, address: address, queue: listenerQueue, handler: handler)
+        if listener.add() { list.append(listener) }
+    }
+}
+
+/// One registered property listener.
+///
+/// Registered through the C function-pointer call on purpose. The block
+/// variant cannot be undone from Swift: removing "the same" block reports
+/// success and removes nothing (measured 2026-12-10), so every re-registration
+/// left the old listener firing and the count doubled with each device change.
+private final class Listener: @unchecked Sendable {
+    private let object: AudioObjectID
+    private var address: AudioObjectPropertyAddress
+    private let queue: DispatchQueue
+    private let handler: () -> Void
+    private var isRegistered = false
+
+    init(object: AudioObjectID, address: AudioObjectPropertyAddress, queue: DispatchQueue, handler: @escaping () -> Void) {
+        self.object = object
+        self.address = address
+        self.queue = queue
+        self.handler = handler
+    }
+
+    private static let proc: AudioObjectPropertyListenerProc = { _, _, _, context in
+        guard let context else { return noErr }
+        let listener = Unmanaged<Listener>.fromOpaque(context).takeUnretainedValue()
+        listener.queue.async { if listener.isRegistered { listener.handler() } }
+        return noErr
+    }
+
+    /// Call on `queue`.
+    func add() -> Bool {
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        isRegistered = AudioObjectAddPropertyListener(object, &address, Self.proc, context) == noErr
+        return isRegistered
+    }
+
+    /// Call on `queue`, or when nothing else can reach the listener.
+    func remove() {
+        guard isRegistered else { return }
+        isRegistered = false
+        AudioObjectRemovePropertyListener(object, &address, Self.proc, Unmanaged.passUnretained(self).toOpaque())
     }
 }

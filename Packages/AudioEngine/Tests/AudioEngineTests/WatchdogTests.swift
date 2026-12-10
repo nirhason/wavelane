@@ -140,4 +140,32 @@ import Testing
         await watchdog.tick()
         #expect(await watchdog.rebuiltInLastTick.isEmpty)
     }
+
+    /// Silent ticks with the callback running, one per second.
+    private func silence(_ watchdog: Watchdog, from start: Int, through end: Int, sound: Set<Int> = []) async -> [Int] {
+        var rebuiltAt: [Int] = []
+        for second in start...end {
+            clock.advance(by: .seconds(1))
+            builder.sessions.last?.report(callbacks: UInt64(second * 90), inputPeak: sound.contains(second) ? 0.1 : 0)
+            await watchdog.tick()
+            if await !watchdog.rebuiltInLastTick.isEmpty { rebuiltAt.append(second) }
+        }
+        return rebuiltAt
+    }
+
+    @Test func lastingSilenceIsRebuiltLessAndLessOften() async {
+        let (_, watchdog) = await make(policy: WatchdogPolicy.action(for:))
+        await watchdog.tick()
+        let rebuiltAt = await silence(watchdog, from: 1, through: 200)
+        // After 5 s, then a minute later, then two minutes after that.
+        #expect(rebuiltAt == [6, 66, 186])
+    }
+
+    @Test func capturedSoundStartsTheSilenceCountAgain() async {
+        let (_, watchdog) = await make(policy: WatchdogPolicy.action(for:))
+        await watchdog.tick()
+        let rebuiltAt = await silence(watchdog, from: 1, through: 140, sound: [100])
+        // Without the sound at 100 the third rebuild would wait until 186.
+        #expect(rebuiltAt == [6, 66, 126])
+    }
 }

@@ -1,5 +1,6 @@
 import AudioEngine
 import CoreAudio
+import Foundation
 import Testing
 
 /// These read the real Core Audio HAL of the machine running the tests.
@@ -29,6 +30,37 @@ import Testing
         }
     }
 
+    /// Found on 2026-12-10: listeners that were "removed" kept firing, each
+    /// device change doubled them, and after a few changes the app drowned
+    /// in its own events. A private aggregate device changes this process's
+    /// device list without touching anything audible.
+    @Test func aDeviceChangeIsReportedOnceNotOncePerEarlierChange() async throws {
+        let hal = SystemHAL()
+        let heard = EventCount()
+        let listening = Task {
+            for await event in hal.events() where event == .topologyChanged { heard.add() }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let changes = 5
+        for _ in 0..<changes {
+            let description: [String: Any] = [
+                kAudioAggregateDeviceNameKey: "listener test",
+                kAudioAggregateDeviceUIDKey: "listener-test." + UUID().uuidString,
+                kAudioAggregateDeviceIsPrivateKey: true,
+            ]
+            var id = AudioObjectID(kAudioObjectUnknown)
+            try #require(AudioHardwareCreateAggregateDevice(description as CFDictionary, &id) == noErr)
+            try await Task.sleep(for: .milliseconds(250))
+            AudioHardwareDestroyAggregateDevice(id)
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        listening.cancel()
+        // Each change is an appearance and a disappearance.
+        #expect(heard.value >= changes)
+        #expect(heard.value <= changes * 2 + 2)
+    }
+
     @Test func transportMappingCoversKnownCodes() {
         #expect(Transport(coreAudioCode: kAudioDeviceTransportTypeBuiltIn) == .builtIn)
         #expect(Transport(coreAudioCode: kAudioDeviceTransportTypeUSB) == .usb)
@@ -52,4 +84,11 @@ import Testing
             try SystemHAL().setHardwareLevel(0.5, deviceUID: "no-such-uid", scope: .output)
         }
     }
+}
+
+private final class EventCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func add() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
 }

@@ -1,3 +1,5 @@
+import Foundation
+
 /// What the watchdog saw for one session at one check (it checks twice a second).
 public struct WatchdogObservation: Sendable, Equatable {
     /// Time since the session's audio callback last ran, counted only while
@@ -9,11 +11,20 @@ public struct WatchdogObservation: Sendable, Equatable {
     /// How many times the watchdog already rebuilt this session in the last
     /// 60 seconds.
     public var rebuildsInLastMinute: Int
+    /// Rebuilds since the session last captured any sound at all.
+    public var rebuildsSinceSound: Int
+    /// Time since the latest rebuild; infinite if there was none.
+    public var secondsSinceLastRebuild: Double
 
-    public init(secondsSinceCallbacksAdvanced: Double, secondsSilentWhileAudioExpected: Double, rebuildsInLastMinute: Int) {
+    public init(
+        secondsSinceCallbacksAdvanced: Double, secondsSilentWhileAudioExpected: Double, rebuildsInLastMinute: Int,
+        rebuildsSinceSound: Int = 0, secondsSinceLastRebuild: Double = .infinity
+    ) {
         self.secondsSinceCallbacksAdvanced = secondsSinceCallbacksAdvanced
         self.secondsSilentWhileAudioExpected = secondsSilentWhileAudioExpected
         self.rebuildsInLastMinute = rebuildsInLastMinute
+        self.rebuildsSinceSound = rebuildsSinceSound
+        self.secondsSinceLastRebuild = secondsSinceLastRebuild
     }
 }
 
@@ -39,7 +50,14 @@ public enum WatchdogAction: Sendable, Equatable {
 ///
 /// **Chosen:** stall over 1 s → rebuild, and quarantine once that has
 /// already been tried three times in the last minute. Silence over 5 s →
-/// one rebuild, then leave it alone for a minute; silence never quarantines.
+/// one rebuild. If the silence goes on, the next rebuild waits a minute, the
+/// one after two, then four, up to half an hour, until the session captures
+/// sound again. Silence never quarantines.
+///
+/// The growing wait is there because real silence is common: an app that
+/// keeps its audio open while paused looked like a sick tap once a minute
+/// for as long as it stayed paused (seen 2026-12-10), and every rebuild
+/// restarts capture, which the system treats like the start of a call.
 ///
 /// The silence threshold is 5 s rather than the design's 2 s on purpose: the
 /// gap between two songs is 2–4 s, and a rebuild inside it would put its
@@ -55,9 +73,17 @@ public enum WatchdogPolicy {
         if observation.secondsSinceCallbacksAdvanced > stallSeconds {
             return observation.rebuildsInLastMinute >= rebuildLimit ? .quarantine : .rebuild
         }
-        if observation.secondsSilentWhileAudioExpected > silenceSeconds, observation.rebuildsInLastMinute == 0 {
+        if observation.secondsSilentWhileAudioExpected > silenceSeconds, observation.rebuildsInLastMinute == 0,
+           observation.secondsSinceLastRebuild >= silenceWait(afterRebuilds: observation.rebuildsSinceSound) {
             return .rebuild
         }
         return .none
+    }
+
+    /// How long lasting silence is left alone after that many rebuilds did
+    /// not bring sound back: 1, 2, 4, 8, 16 and then 30 minutes.
+    public static func silenceWait(afterRebuilds count: Int) -> Double {
+        guard count > 0 else { return 0 }
+        return min(60 * pow(2, Double(min(count, 10) - 1)), 1800)
     }
 }

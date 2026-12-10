@@ -42,6 +42,27 @@ import Testing
         #expect(action(0.1, 6, 0) == .rebuild)
     }
 
+    /// Found 2026-12-10: an app that keeps its audio open while silent got
+    /// the session rebuilt every minute, for as long as it stayed silent.
+    @Test func silenceARebuildDidNotCureIsRetriedLessAndLessOften() {
+        func silent(rebuildsSinceSound: Int, for seconds: Double) -> WatchdogAction {
+            WatchdogPolicy.action(for: WatchdogObservation(
+                secondsSinceCallbacksAdvanced: 0.1, secondsSilentWhileAudioExpected: seconds,
+                rebuildsInLastMinute: 0, rebuildsSinceSound: rebuildsSinceSound, secondsSinceLastRebuild: seconds
+            ))
+        }
+        #expect(silent(rebuildsSinceSound: 0, for: 6) == .rebuild)
+        #expect(silent(rebuildsSinceSound: 1, for: 59) == .none)
+        #expect(silent(rebuildsSinceSound: 1, for: 61) == .rebuild)
+        #expect(silent(rebuildsSinceSound: 2, for: 61) == .none)
+        #expect(silent(rebuildsSinceSound: 2, for: 121) == .rebuild)
+        #expect(silent(rebuildsSinceSound: 3, for: 239) == .none)
+        #expect(silent(rebuildsSinceSound: 3, for: 241) == .rebuild)
+        // Never given up on, but never more often than every half hour.
+        #expect(silent(rebuildsSinceSound: 12, for: 1799) == .none)
+        #expect(silent(rebuildsSinceSound: 12, for: 1801) == .rebuild)
+    }
+
     @Test func silenceAloneNeverQuarantines() {
         #expect(action(0.1, 600, 3) == .none)
     }
