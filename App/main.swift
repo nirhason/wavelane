@@ -26,7 +26,22 @@ func runClosedLoopCheckIfAsked() {
     dispatchMain()
 }
 
+/// `--permission-probe <out.json>`: run the audio-permission probe without any
+/// UI, write what it measured as JSON, and exit.
+func runPermissionProbeIfAsked() {
+    let arguments = CommandLine.arguments
+    guard let flag = arguments.firstIndex(of: "--permission-probe"), arguments.count > flag + 1 else { return }
+    let output = URL(fileURLWithPath: arguments[flag + 1])
+    Task.detached {
+        let payload = (try? JSONEncoder().encode(await CapturePermissionProbe.report())) ?? Data()
+        try? payload.write(to: output, options: .atomic)
+        exit(0)
+    }
+    dispatchMain()
+}
+
 runClosedLoopCheckIfAsked()
+runPermissionProbeIfAsked()
 #endif
 
 let app = NSApplication.shared

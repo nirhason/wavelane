@@ -180,3 +180,24 @@ func eventually(timeout: Duration = .seconds(2), _ condition: @Sendable () async
     }
     return await condition()
 }
+
+/// Stands in for the real permission probe, which plays and captures audio.
+final class FakeProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answer: CapturePermission? = .granted
+    private var runs = 0
+
+    var result: CapturePermission? {
+        get { lock.withLock { answer } }
+        set { lock.withLock { answer = newValue } }
+    }
+
+    var count: Int { lock.withLock { runs } }
+
+    func run() async -> CapturePermission? {
+        lock.withLock {
+            runs += 1
+            return answer
+        }
+    }
+}

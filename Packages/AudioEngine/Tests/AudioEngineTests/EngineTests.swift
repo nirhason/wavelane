@@ -5,6 +5,7 @@ import Testing
 @Suite struct EngineTests {
     let builder = FakeSessionBuilder()
     let clock = FakeClock()
+    let probe = FakeProbe()
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("engine-tests-\(UUID().uuidString)", isDirectory: true)
 
@@ -12,7 +13,7 @@ import Testing
         let engine = Engine(
             hal: hal, sessions: builder, store: ConfigStore(directory: directory),
             now: { [clock] in clock.now }, debounce: .milliseconds(30),
-            watchdogInterval: nil, permissionProbe: .milliseconds(10)
+            watchdogInterval: nil, permissionProbe: { [probe] in await probe.run() }
         )
         await engine.start()
         return engine
@@ -174,13 +175,61 @@ import Testing
         #expect(builder.makeCount == 1)
     }
 
-    @Test func permissionIsRequestingUntilCallbacksAdvanceThenGranted() async {
+    @Test func permissionIsSettledBeforeTheFirstSessionIsBuilt() async {
         let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
         await engine.apply(.setOutputLevel(0.4))
-        #expect(await engine.currentSnapshot().capturePermission == .requesting)
-        builder.sessions[0].report(callbacks: 12, inputPeak: 0.1)
-        await engine.tick()
+        #expect(probe.count == 1)
         #expect(await engine.currentSnapshot().capturePermission == .granted)
+        #expect(builder.makeCount == 1)
+    }
+
+    /// A denied tap still mutes nothing useful and delivers silence, so the
+    /// session must not be started at all.
+    @Test func deniedProbeMeansNoSessionIsEverBuilt() async {
+        probe.result = .denied
+        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
+        await engine.apply(.setOutputLevel(0.4))
+        #expect(await engine.currentSnapshot().capturePermission == .denied)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .inactive)
+        #expect(builder.makeCount == 0)
+        await engine.apply(.setOutputLevel(0.3))
+        await engine.tick()
+        #expect(probe.count == 1)
+        #expect(builder.makeCount == 0)
+    }
+
+    @Test func permissionIsProbedOnlyOnce() async {
+        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
+        await engine.apply(.setOutputLevel(0.4))
+        await engine.apply(.setOutputLevel(0.3))
+        await engine.tick()
+        #expect(probe.count == 1)
+    }
+
+    @Test func anInconclusiveProbeStillBuildsTheSession() async {
+        probe.result = nil
+        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
+        await engine.apply(.setOutputLevel(0.4))
+        #expect(builder.makeCount == 1)
+        #expect(await engine.currentSnapshot().capturePermission == .notRequested)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    @Test func anInconclusiveProbeIsNotRepeatedOnEveryChange() async {
+        probe.result = nil
+        builder.failWith(HALError(operation: "start IO", status: -1))
+        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
+        await engine.apply(.setOutputLevel(0.4))
+        await engine.apply(.setOutputLevel(0.3))
+        await engine.tick()
+        #expect(probe.count == 1)
+    }
+
+    @Test func noProbeWhileNothingNeedsCapturing() async {
+        let engine = await makeEngine(FakeHAL())
+        await engine.apply(.setOutputLevel(0.4))
+        #expect(probe.count == 0)
+        #expect(await engine.currentSnapshot().capturePermission == .notRequested)
     }
 
     @Test func failedBuildIsRetriedOnTheNextTick() async {
@@ -240,27 +289,48 @@ import Testing
         #expect(builder.makeCount == 1)
     }
 
-    @Test func requestingPermissionStartsAShortProbeSession() async {
-        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
+    @Test func requestingPermissionRunsTheProbeWithoutBuildingASession() async {
+        let engine = await makeEngine(FakeHAL())
         await engine.apply(.requestCapturePermission)
-        #expect(builder.makeCount == 1)
-        #expect(builder.sessions.first?.spec.gain == 1)
-        #expect(builder.sessions.first?.stopCount == 1)
+        #expect(probe.count == 1)
+        #expect(await engine.currentSnapshot().capturePermission == .granted)
+        #expect(builder.makeCount == 0)
     }
 
     @Test func deniedProbeReportsDenied() async {
-        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
-        builder.failWith(SessionError.permissionDenied)
+        probe.result = .denied
+        let engine = await makeEngine(FakeHAL())
         await engine.apply(.requestCapturePermission)
         #expect(await engine.currentSnapshot().capturePermission == .denied)
     }
 
-    @Test func probeIsSkippedWhileASessionAlreadyRuns() async {
-        // A second tap on the same device would double the audio.
+    @Test func anInconclusiveRequestKeepsThePreviousAnswer() async {
+        probe.result = .denied
+        let engine = await makeEngine(FakeHAL())
+        await engine.apply(.requestCapturePermission)
+        probe.result = nil
+        await engine.apply(.requestCapturePermission)
+        #expect(await engine.currentSnapshot().capturePermission == .denied)
+    }
+
+    @Test func checkingAgainAfterADenialStartsTheWaitingSession() async {
+        probe.result = .denied
+        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
+        await engine.apply(.setOutputLevel(0.4))
+        #expect(builder.makeCount == 0)
+        probe.result = .granted
+        await engine.apply(.requestCapturePermission)
+        #expect(await engine.currentSnapshot().capturePermission == .granted)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+        #expect(builder.sessions.first?.spec.gain == VolumeTaper.gain(forSlider: 0.4))
+    }
+
+    @Test func requestingPermissionLeavesARunningSessionAlone() async {
         let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
         await engine.apply(.setOutputLevel(0.4))
         await engine.apply(.requestCapturePermission)
         #expect(builder.makeCount == 1)
+        #expect(builder.sessions.first?.stopCount == 0)
     }
 
     @Test func unchangedStateEmitsNoSnapshot() async throws {

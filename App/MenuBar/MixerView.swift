@@ -64,11 +64,9 @@ struct MixerView: View {
     @ViewBuilder private var notice: some View {
         if snapshot.output.control == .software {
             if snapshot.capturePermission == .denied {
-                NoticeRow(text: "Software volume needs audio access", action: "Open Settings") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
+                // The permissions window explains, links to System Settings,
+                // and can check again once the setting was changed.
+                NoticeRow(text: "Software volume needs audio access", action: "Permissions…", perform: onShowPermissions)
             } else if case .quarantined = snapshot.softwareVolumeStatus {
                 NoticeRow(text: "Software volume stopped responding", action: "Try Again") {
                     model.send(.retrySoftwareVolume)

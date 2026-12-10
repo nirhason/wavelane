@@ -81,12 +81,14 @@ public actor Engine {
     private let watchdog: Watchdog
     private let debounce: Duration
     private let watchdogInterval: Duration?
-    private let permissionProbe: Duration
+    private let permissionProbe: @Sendable () async -> CapturePermission?
     private let broadcaster = SnapshotBroadcaster()
 
     private var config = Config()
     private var halState = HALSnapshot()
     private var permission: CapturePermission = .notRequested
+    /// The permission is checked unasked once, before the first session.
+    private var probedUnasked = false
     private var plan: [SessionSpec] = []
     private var asleep = false
     private var started = false
@@ -102,7 +104,7 @@ public actor Engine {
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         debounce: Duration = .milliseconds(200),
         watchdogInterval: Duration? = .milliseconds(500),
-        permissionProbe: Duration = .milliseconds(500)
+        permissionProbe: @escaping @Sendable () async -> CapturePermission? = { nil }
     ) {
         self.hal = hal
         builder = sessions
@@ -127,7 +129,10 @@ public actor Engine {
         let directory = support.appendingPathComponent(
             Bundle.main.bundleIdentifier ?? "dev.wavelane.app", isDirectory: true
         )
-        return Engine(hal: SystemHAL(), sessions: SystemSessionBuilder(), store: ConfigStore(directory: directory))
+        return Engine(
+            hal: SystemHAL(), sessions: SystemSessionBuilder(), store: ConfigStore(directory: directory),
+            permissionProbe: { await CapturePermissionProbe.run() }
+        )
     }
 
     /// ABI version of the linked realtime core, for diagnostics.
@@ -169,10 +174,7 @@ public actor Engine {
     func tick() async {
         await exclusive {
             guard !self.asleep else { return }
-            let observed = await self.watchdog.tick()
-            if self.permission == .requesting, observed.values.contains(where: { $0.callbacks > 0 }) {
-                self.permission = .granted
-            }
+            _ = await self.watchdog.tick()
             var retry = false
             for spec in self.plan where await self.reconciler.status(of: spec.identity) == .recovering {
                 retry = true
@@ -308,28 +310,13 @@ public actor Engine {
         await replan()
     }
 
-    /// Starts a unity-gain session for a moment: starting capture is what
-    /// makes the system show its permission prompt.
+    /// The user asked: check the permission now. The first time, this is
+    /// what makes the system show its prompt.
     private func probePermission() async {
-        guard await reconciler.running.isEmpty,
-              let device = halState.device(halState.defaultOutput),
-              device.outputChannels > 0, device.sampleRate.isFinite, device.sampleRate >= 1 else { return }
         let previous = permission
         permission = .requesting
         await publish()
-        do {
-            let session = try await builder.makeSession(
-                SessionSpec(kind: .deviceVolume, deviceUID: device.uid, sampleRate: device.sampleRate, gain: 1)
-            )
-            try? await Task.sleep(for: permissionProbe)
-            let captured = session.health().callbacks > 0
-            await session.stop()
-            permission = captured ? .granted : (previous == .denied ? .notRequested : previous)
-        } catch SessionError.permissionDenied {
-            permission = .denied
-        } catch {
-            permission = previous
-        }
+        permission = await permissionProbe() ?? previous
         await replan()
     }
 
@@ -342,17 +329,20 @@ public actor Engine {
     private func replan() async {
         guard !asleep else { return }
         plan = GraphPlanner.plan(config: config, snapshot: halState, permission: permission)
-        if permission == .notRequested, !plan.isEmpty, await reconciler.running.isEmpty {
+        // A refused tap starts normally and delivers silence, so the answer
+        // has to be known before a session that mutes other apps is started.
+        if permission == .notRequested, !probedUnasked, !plan.isEmpty, await reconciler.running.isEmpty {
+            probedUnasked = true
             permission = .requesting
             await publish()
+            permission = await permissionProbe() ?? .notRequested
+            plan = GraphPlanner.plan(config: config, snapshot: halState, permission: permission)
         }
         let failures = await reconciler.reconcile(plan)
         if failures.contains(where: { $0.error as? SessionError == .permissionDenied }) {
             permission = .denied
             plan = []
             await reconciler.reconcile([])
-        } else if permission == .requesting, await reconciler.running.isEmpty {
-            permission = .notRequested
         }
     }
 
