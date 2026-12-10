@@ -12,10 +12,9 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
     public init() {}
 
     deinit {
-        let all = systemListeners + deviceListeners
-        all.forEach { $0.remove() }
-        // A notification already on its way must still find its listener.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 10) { _ = all }
+        // Nothing else can reach the lists any more; each listener keeps
+        // itself alive until its registration is truly over.
+        (systemListeners + deviceListeners).forEach { $0.remove() }
     }
 
     // MARK: Snapshot
@@ -226,10 +225,6 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
     /// a default may have moved; the ones on the system object never are.
     private func registerDeviceListeners() {
         deviceListeners.forEach { $0.remove() }
-        // A notification already on its way may still arrive for a removed
-        // listener, so its memory is kept a little longer.
-        let retired = deviceListeners
-        listenerQueue.asyncAfter(deadline: .now() + 10) { _ = retired }
         deviceListeners.removeAll()
 
         let defaults: [(AudioObjectPropertySelector, AudioObjectPropertyScope)] = [
@@ -280,10 +275,13 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
 /// left the old listener firing and the count doubled with each device change.
 private final class Listener: @unchecked Sendable {
     private let object: AudioObjectID
-    private var address: AudioObjectPropertyAddress
+    private let address: AudioObjectPropertyAddress
     private let queue: DispatchQueue
     private let handler: () -> Void
-    private var isRegistered = false
+    private let lock = NSLock()
+    /// The pointer handed to the system, which owns one reference to this
+    /// object for as long as the registration lasts. Nil when not registered.
+    private var context: UnsafeMutableRawPointer?
 
     init(object: AudioObjectID, address: AudioObjectPropertyAddress, queue: DispatchQueue, handler: @escaping () -> Void) {
         self.object = object
@@ -292,24 +290,45 @@ private final class Listener: @unchecked Sendable {
         self.handler = handler
     }
 
+    private var isRegistered: Bool { lock.withLock { context != nil } }
+
+    /// Runs on a thread of the system's choosing.
     private static let proc: AudioObjectPropertyListenerProc = { _, _, _, context in
         guard let context else { return noErr }
+        // Valid: the registration holds a reference, and `remove()` gives a
+        // call already on its way ten seconds before letting go of it.
         let listener = Unmanaged<Listener>.fromOpaque(context).takeUnretainedValue()
         listener.queue.async { if listener.isRegistered { listener.handler() } }
         return noErr
     }
 
-    /// Call on `queue`.
     func add() -> Bool {
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        isRegistered = AudioObjectAddPropertyListener(object, &address, Self.proc, context) == noErr
-        return isRegistered
+        lock.lock()
+        defer { lock.unlock() }
+        guard context == nil else { return true }
+        let retained = Unmanaged.passRetained(self).toOpaque()
+        var address = address
+        guard AudioObjectAddPropertyListener(object, &address, Self.proc, retained) == noErr else {
+            Unmanaged<Listener>.fromOpaque(retained).release()
+            return false
+        }
+        context = retained
+        return true
     }
 
-    /// Call on `queue`, or when nothing else can reach the listener.
     func remove() {
-        guard isRegistered else { return }
-        isRegistered = false
-        AudioObjectRemovePropertyListener(object, &address, Self.proc, Unmanaged.passUnretained(self).toOpaque())
+        let registered: UnsafeMutableRawPointer? = lock.withLock {
+            defer { context = nil }
+            return context
+        }
+        guard let registered else { return }
+        var address = address
+        let status = AudioObjectRemovePropertyListener(object, &address, Self.proc, registered)
+        // A device that has gone took its listeners with it. Any other
+        // failure means the system may still call us: then the reference is
+        // never given back, which costs a few bytes and can never dangle.
+        guard status == noErr || status == kAudioHardwareBadObjectError else { return }
+        let reference = Unmanaged<Listener>.fromOpaque(registered)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10) { reference.release() }
     }
 }
