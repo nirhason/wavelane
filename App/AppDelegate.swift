@@ -3,31 +3,28 @@ import AudioEngine
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var statusItem: NSStatusItem?
-    private let engine = Engine()
+    private let engine = Engine.live()
+    private var model: MixerModel?
+    private var statusItemController: StatusItemController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(
-            systemSymbolName: "slider.horizontal.3",
-            accessibilityDescription: "Audio mixer"
-        )
+        let model = MixerModel(engine: engine)
+        let controller = StatusItemController(model: model)
+        self.model = model
+        statusItemController = controller
+        Task { [engine] in await engine.start() }
 
-        let menu = NSMenu()
-        let info = NSMenuItem(
-            title: "Skeleton build · core ABI \(engine.coreABIVersion)",
-            action: nil,
-            keyEquivalent: ""
-        )
-        info.isEnabled = false
-        menu.addItem(info)
-        menu.addItem(.separator())
-        menu.addItem(
-            withTitle: "Quit",
-            action: #selector(NSApplication.terminate(_:)),
-            keyEquivalent: "q"
-        )
-        item.menu = menu
-        statusItem = item
+        // Development aid: open the panel at launch and print where it is.
+        if CommandLine.arguments.contains("--show-panel") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                controller.togglePanel()
+                if let frame = controller.panelFrame {
+                    let screenHeight = NSScreen.screens.first?.frame.height ?? 0
+                    // x,y,w,h with a top-left origin, as `screencapture -R` wants it.
+                    print("panel \(Int(frame.minX)),\(Int(screenHeight - frame.maxY)),\(Int(frame.width)),\(Int(frame.height))")
+                    fflush(stdout)
+                }
+            }
+        }
     }
 }
