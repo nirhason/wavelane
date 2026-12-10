@@ -1,3 +1,4 @@
+import os
 import AppKit
 import CoreGraphics
 
@@ -14,6 +15,8 @@ final class MediaKeyTap {
         self.shouldIntercept = shouldIntercept
         self.handle = handle
     }
+
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MenuBarApp", category: "keys")
 
     /// The tap exists and the system has it enabled.
     var isActive: Bool {
@@ -37,10 +40,12 @@ final class MediaKeyTap {
         CGEvent.tapEnable(tap: port, enable: true)
         self.port = port
         self.source = source
+        Self.log.info("listening for the volume keys")
         return true
     }
 
     func stop() {
+        if port != nil { Self.log.info("volume keys released to the system") }
         if let port { CGEvent.tapEnable(tap: port, enable: false) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let port { CFMachPortInvalidate(port) }
@@ -67,6 +72,7 @@ final class MediaKeyTap {
     fileprivate func swallows(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             // The system switches a tap off if it ever responds slowly.
+            Self.log.error("the system switched the volume-key tap off; switching it back on")
             if let port { CGEvent.tapEnable(tap: port, enable: true) }
             return false
         }

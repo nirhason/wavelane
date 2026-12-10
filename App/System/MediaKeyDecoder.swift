@@ -33,7 +33,7 @@ enum MediaKeyPolicy {
     /// works. In every other case macOS must keep handling them itself.
     static func shouldIntercept(_ snapshot: EngineSnapshot) -> Bool {
         guard snapshot.superVolumeKeysEnabled, snapshot.output.control == .software,
-              snapshot.capturePermission != .denied else { return false }
+              snapshot.capturePermission != .denied, snapshot.capturePermission != .requesting else { return false }
         if case .quarantined = snapshot.softwareVolumeStatus { return false }
         return true
     }

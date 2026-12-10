@@ -61,9 +61,46 @@ import Testing
         #expect(plan(Self.config("dell", level: 0.5), Self.snapshot(default: "dell"), .denied).isEmpty)
     }
 
-    @Test func permissionNotYetRequestedStillPlansTheSession() {
-        // Starting the session is what makes the system ask.
-        #expect(plan(Self.config("dell", level: 0.5), Self.snapshot(default: "dell"), .notRequested).count == 1)
+    /// A refused tap runs and delivers silence, so nothing may be started
+    /// until the permission is known to be granted.
+    @Test func onlyAGrantedPermissionGetsASession() {
+        for permission in [CapturePermission.notRequested, .requesting, .denied] {
+            #expect(plan(Self.config("dell", level: 0.5), Self.snapshot(default: "dell"), permission).isEmpty)
+        }
+    }
+
+    @Test func wantsIgnoresThePermission() {
+        let wanted = GraphPlanner.wants(config: Self.config("dell", level: 0.5), snapshot: Self.snapshot(default: "dell"))
+        #expect(wanted == plan(Self.config("dell", level: 0.5), Self.snapshot(default: "dell")))
+        #expect(wanted.count == 1)
+    }
+
+    /// Not measured yet: where the tap sits among the input streams of an
+    /// aggregate whose output device also has inputs. Until it is, such a
+    /// device gets no session rather than risk rendering its microphone.
+    @Test func outputDeviceWithInputsGetsNoSession() {
+        let headset = DeviceInfo(
+            uid: "headset", name: "Headset", transport: .usb, outputChannels: 2, inputChannels: 1,
+            sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true
+        )
+        let snapshot = HALSnapshot(devices: [headset], defaultOutput: "headset")
+        #expect(plan(Self.config("headset", level: 0.5), snapshot).isEmpty)
+        #expect(!headset.supportsSoftwareVolume)
+    }
+
+    @Test func softwareVolumeNeedsAnOutputOnlyDeviceWithoutItsOwnVolume() {
+        func device(out: Int = 2, in input: Int = 0, hardware: Bool = false, rate: Double = 48_000) -> DeviceInfo {
+            DeviceInfo(
+                uid: "x", name: "X", transport: .usb, outputChannels: out, inputChannels: input,
+                sampleRate: rate, hasHardwareOutputVolume: hardware, hasHardwareInputVolume: false, isAlive: true
+            )
+        }
+        #expect(device().supportsSoftwareVolume)
+        #expect(!device(out: 0).supportsSoftwareVolume)
+        #expect(!device(in: 2).supportsSoftwareVolume)
+        #expect(!device(hardware: true).supportsSoftwareVolume)
+        #expect(!device(rate: .nan).supportsSoftwareVolume)
+        #expect(!device(rate: 0).supportsSoftwareVolume)
     }
 
     @Test func deadOrMissingDefaultGetsNoSession() {

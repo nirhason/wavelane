@@ -177,6 +177,7 @@ reason are recorded here.
 |---|---|---|
 | M0 | Repo, skeleton, spikes | Decision table written (`docs/spikes.md`) |
 | M1 | Menu-bar shell, system rows, software volume + media keys + HUD for outputs without hardware volume | Unit tests, closed-loop tone test, manual matrix |
+| Design | Decided by the owner on 2026-12-10: before M2, the whole panel is designed once with sample data (per-app rows, meters, boost, later EQ and routing), plus the app icon and the menu-bar symbol. Several distinct directions; the owner picks one. | The owner has chosen a direction |
 | M2 | Per-app strips: volume, mute, meters, boost, grouping, exclusions | Limiter and grouping tests, 8 apps at once |
 | M3 | Redirect, device priorities, per-device settings, profiles, login item, Safe Mode | Planner tests, 12 h soak |
 | M4 | 10-band EQ, balance, smart boost, system EQ, headphone correction import | Biquad response and null tests |

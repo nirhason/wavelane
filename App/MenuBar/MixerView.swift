@@ -67,6 +67,8 @@ struct MixerView: View {
                 // The permissions window explains, links to System Settings,
                 // and can check again once the setting was changed.
                 NoticeRow(text: "Software volume needs audio access", action: "Permissions…", perform: onShowPermissions)
+            } else if snapshot.capturePermission == .requesting {
+                NoticeRow(text: "Waiting for audio access…")
             } else if case .quarantined = snapshot.softwareVolumeStatus {
                 NoticeRow(text: "Software volume stopped responding", action: "Try Again") {
                     model.send(.retrySoftwareVolume)
@@ -99,8 +101,8 @@ struct MixerView: View {
 
 private struct NoticeRow: View {
     let text: String
-    let action: String
-    let perform: () -> Void
+    var action: String?
+    var perform: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 8) {
@@ -110,9 +112,11 @@ private struct NoticeRow: View {
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button(action, action: perform)
-                .buttonStyle(.glass)
-                .controlSize(.small)
+            if let action {
+                Button(action, action: perform)
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+            }
         }
     }
 }

@@ -36,6 +36,10 @@ public final class DeviceVolumeSession: RunningSession, @unchecked Sendable {
         try? await Task.sleep(for: .milliseconds(20))
         io.stop()
     }
+
+    public func abandon() {
+        io.abandon()
+    }
 }
 
 /// Builds real sessions on the Core Audio HAL.

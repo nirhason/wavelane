@@ -20,6 +20,7 @@ final class FakeSession: RunningSession, @unchecked Sendable {
     private var current: SessionSpec
     private var gains: [Float] = []
     private var stops = 0
+    private var abandons = 0
     private var fakeCallbacks: UInt64 = 0
     private var fakePeak: Float = 0
 
@@ -28,6 +29,7 @@ final class FakeSession: RunningSession, @unchecked Sendable {
     var spec: SessionSpec { lock.withLock { current } }
     var setGainCalls: [Float] { lock.withLock { gains } }
     var stopCount: Int { lock.withLock { stops } }
+    var abandonCount: Int { lock.withLock { abandons } }
 
     /// What the next `health()` reports.
     func report(callbacks: UInt64, inputPeak: Float) {
@@ -44,6 +46,10 @@ final class FakeSession: RunningSession, @unchecked Sendable {
 
     func stop() async {
         lock.withLock { stops += 1 }
+    }
+
+    func abandon() {
+        lock.withLock { abandons += 1 }
     }
 }
 
@@ -88,6 +94,11 @@ final class FakeHAL: HALClient, @unchecked Sendable {
         uid: "dell", name: "DELL", transport: .displayPort, outputChannels: 2, inputChannels: 0,
         sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true
     )
+    /// An output with a microphone of its own and no hardware volume.
+    static let headset = DeviceInfo(
+        uid: "headset", name: "Headset", transport: .usb, outputChannels: 2, inputChannels: 1,
+        sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true
+    )
     static let mic = DeviceInfo(
         uid: "mic", name: "Mic", transport: .usb, outputChannels: 0, inputChannels: 1,
         sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: true, isAlive: true
@@ -102,7 +113,7 @@ final class FakeHAL: HALClient, @unchecked Sendable {
     private var defaultInput: DeviceUID? = "mic"
     private var levels: [String: Float] = [:]
     private var mutes: [String: Bool] = [:]
-    private var otherAudio = false
+    private var otherAudio: Set<DeviceUID> = []
     private var snapshots = 0
     private var levelLog: [LevelCall] = []
     private var muteLog: [MuteCall] = []
@@ -119,7 +130,10 @@ final class FakeHAL: HALClient, @unchecked Sendable {
 
     /// Something outside the app changed the default output.
     func simulateDefaultOutput(_ uid: DeviceUID?) { lock.withLock { defaultOutput = uid } }
-    func simulateOtherAudio(_ running: Bool) { lock.withLock { otherAudio = running } }
+    /// Another app is playing to every output, or to none.
+    func simulateOtherAudio(_ running: Bool) { lock.withLock { otherAudio = running ? ["builtin", "dell", "headset"] : [] } }
+    func simulateOtherAudio(on devices: Set<DeviceUID>) { lock.withLock { otherAudio = devices } }
+    func simulateDevices(_ list: [DeviceInfo]) { lock.withLock { devices = list } }
     func send(_ event: HALEvent) { lock.withLock { continuation }?.yield(event) }
 
     func snapshot() throws -> HALSnapshot {
@@ -134,7 +148,7 @@ final class FakeHAL: HALClient, @unchecked Sendable {
                 result.hardwareInputLevel = levels["input:\(device.uid)"] ?? 0.5
                 result.hardwareInputMuted = mutes["input:\(device.uid)"] ?? false
             }
-            result.otherProcessesRunningOutput = otherAudio
+            result.devicesWithOtherOutput = otherAudio
             return result
         }
     }
@@ -186,18 +200,31 @@ final class FakeProbe: @unchecked Sendable {
     private let lock = NSLock()
     private var answer: CapturePermission? = .granted
     private var runs = 0
+    private var rechecks = 0
+    private var hangs = false
 
     var result: CapturePermission? {
         get { lock.withLock { answer } }
         set { lock.withLock { answer = newValue } }
     }
 
-    var count: Int { lock.withLock { runs } }
+    /// When set, a probe never answers: the prompt nobody clicks.
+    var neverAnswers: Bool {
+        get { lock.withLock { hangs } }
+        set { lock.withLock { hangs = newValue } }
+    }
 
-    func run() async -> CapturePermission? {
-        lock.withLock {
+    var count: Int { lock.withLock { runs } }
+    /// How many of the runs kept this app's own output audible.
+    var recheckCount: Int { lock.withLock { rechecks } }
+
+    func run(_ keepOwnOutputAudible: Bool) async -> CapturePermission? {
+        let (result, hang) = lock.withLock { () -> (CapturePermission?, Bool) in
             runs += 1
-            return answer
+            if keepOwnOutputAudible { rechecks += 1 }
+            return (answer, hangs)
         }
+        if hang { try? await Task.sleep(for: .seconds(3600)) }
+        return result
     }
 }

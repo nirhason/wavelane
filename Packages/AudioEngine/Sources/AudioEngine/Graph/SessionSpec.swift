@@ -50,6 +50,8 @@ public protocol RunningSession: Sendable {
     func health() -> SessionHealth
     /// Fades out over 20 ms, then tears down.
     func stop() async
+    /// Forgets every Core Audio object without calling the audio system.
+    func abandon()
 }
 
 public protocol SessionBuilding: Sendable {

@@ -115,6 +115,20 @@ final class TapIO: @unchecked Sendable {
         sc_strip_set_gain(strip, gain)
     }
 
+    /// After the audio service restarted, the IDs held here are stale and
+    /// may name another app's objects: forget them without calling the HAL.
+    /// The strip is deliberately not freed, in case an IO thread of the old
+    /// connection is still unwinding; that is a few hundred bytes per restart.
+    func abandon() {
+        lock.lock()
+        defer { lock.unlock() }
+        running = false
+        ioProcID = nil
+        aggregateID = AudioObjectID(kAudioObjectUnknown)
+        tapID = AudioObjectID(kAudioObjectUnknown)
+        strip = nil
+    }
+
     func setGain(_ gain: Float) {
         lock.lock()
         defer { lock.unlock() }

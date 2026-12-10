@@ -8,6 +8,16 @@ import Testing
     let builder = FakeSessionBuilder()
     let clock = FakeClock()
     let audioRunning = Flag(true)
+    /// Where other apps are playing while `audioRunning` is set.
+    let audioDevices = Devices(["dell"])
+
+    final class Devices: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Set<DeviceUID>
+        init(_ value: Set<DeviceUID>) { self.value = value }
+        var all: Set<DeviceUID> { lock.withLock { value } }
+        func set(_ newValue: Set<DeviceUID>) { lock.withLock { value = newValue } }
+    }
 
     final class Flag: @unchecked Sendable {
         private let lock = NSLock()
@@ -36,7 +46,7 @@ import Testing
         await reconciler.reconcile([deviceVolumeSpec()])
         let watchdog = Watchdog(
             reconciler: reconciler,
-            otherAudioRunning: { [audioRunning] in audioRunning.isSet },
+            audioDevices: { [audioRunning, audioDevices] in audioRunning.isSet ? audioDevices.all : [] },
             now: { [clock] in clock.now },
             policy: policy
         )
@@ -104,5 +114,30 @@ import Testing
             return
         }
         #expect(await reconciler.running.isEmpty)
+    }
+
+    /// A session on an idle device makes no callbacks; another app playing to
+    /// some other device must not make that look like a stall.
+    @Test func audioOnAnotherDeviceIsNotAStall() async {
+        audioDevices.set(["builtin"])
+        let (_, watchdog) = await make()
+        await watchdog.tick()
+        for _ in 1...6 {
+            clock.advance(by: .seconds(1))
+            await watchdog.tick()
+        }
+        #expect(builder.makeCount == 1)
+        #expect(builder.sessions[0].stopCount == 0)
+    }
+
+    @Test func reportsWhatItRebuiltInTheLastTick() async {
+        let (_, watchdog) = await make()
+        await watchdog.tick()
+        #expect(await watchdog.rebuiltInLastTick.isEmpty)
+        clock.advance(by: .seconds(2))
+        await watchdog.tick()
+        #expect(await watchdog.rebuiltInLastTick == [deviceVolumeSpec().identity])
+        await watchdog.tick()
+        #expect(await watchdog.rebuiltInLastTick.isEmpty)
     }
 }

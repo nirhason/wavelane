@@ -46,7 +46,7 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             snapshot.hardwareInputLevel = Self.level(id, scope: kAudioObjectPropertyScopeInput, elements: elements)
             snapshot.hardwareInputMuted = Self.muted(id, scope: kAudioObjectPropertyScopeInput)
         }
-        snapshot.otherProcessesRunningOutput = Self.otherProcessesRunningOutput()
+        snapshot.devicesWithOtherOutput = Self.devicesWithOtherOutput()
         return snapshot
     }
 
@@ -112,19 +112,31 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         return (value ?? 0) != 0
     }
 
-    private static func otherProcessesRunningOutput() -> Bool {
+    /// The devices that some process other than this one is playing to now.
+    private static func devicesWithOtherOutput() -> Set<DeviceUID> {
         let own = getpid()
         let processes = (try? AudioObject.getArray(
             AudioObject.system, AudioObject.address(kAudioHardwarePropertyProcessObjectList), of: AudioObjectID.self
         )) ?? []
-        return processes.contains { process in
+        var result: Set<DeviceUID> = []
+        for process in processes {
             let pid = (try? AudioObject.get(process, AudioObject.address(kAudioProcessPropertyPID), default: pid_t(0))) ?? 0
-            guard pid != own else { return false }
+            guard pid != own else { continue }
             let running = (try? AudioObject.get(
                 process, AudioObject.address(kAudioProcessPropertyIsRunningOutput), default: UInt32(0)
             )) ?? 0
-            return running != 0
+            guard running != 0 else { continue }
+            let devices = (try? AudioObject.getArray(
+                process, AudioObject.address(kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput),
+                of: AudioObjectID.self
+            )) ?? []
+            for device in devices {
+                if let uid = try? AudioObject.getString(device, AudioObject.address(kAudioDevicePropertyDeviceUID)) {
+                    result.insert(uid)
+                }
+            }
         }
+        return result
     }
 
     // MARK: Commands

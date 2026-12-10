@@ -58,6 +58,17 @@ public struct DeviceInfo: Sendable, Equatable, Identifiable {
         self.hasHardwareInputVolume = hasHardwareInputVolume
         self.isAlive = isAlive
     }
+
+    /// Whether this app can give the device a volume control of its own.
+    ///
+    /// An output that also has inputs is left out for now: its inputs join
+    /// the session's aggregate device, and where the tap then sits among the
+    /// input streams has not been measured. Guessing wrong would play the
+    /// device's microphone through its speakers.
+    public var supportsSoftwareVolume: Bool {
+        isAlive && outputChannels > 0 && inputChannels == 0 && !hasHardwareOutputVolume
+            && sampleRate.isFinite && sampleRate >= 1
+    }
 }
 
 /// Everything the engine needs to know about the audio system at one instant.
@@ -72,15 +83,15 @@ public struct HALSnapshot: Sendable, Equatable {
     /// Hardware level and mute of the default input; nil without hardware volume.
     public var hardwareInputLevel: Float?
     public var hardwareInputMuted: Bool?
-    /// True when any process other than this one is currently playing audio.
-    public var otherProcessesRunningOutput: Bool
+    /// The devices some process other than this one is currently playing to.
+    public var devicesWithOtherOutput: Set<DeviceUID>
 
     public init(
         devices: [DeviceInfo] = [],
         defaultOutput: DeviceUID? = nil, defaultInput: DeviceUID? = nil, systemOutput: DeviceUID? = nil,
         hardwareOutputLevel: Float? = nil, hardwareOutputMuted: Bool? = nil,
         hardwareInputLevel: Float? = nil, hardwareInputMuted: Bool? = nil,
-        otherProcessesRunningOutput: Bool = false
+        devicesWithOtherOutput: Set<DeviceUID> = []
     ) {
         self.devices = devices
         self.defaultOutput = defaultOutput
@@ -90,7 +101,7 @@ public struct HALSnapshot: Sendable, Equatable {
         self.hardwareOutputMuted = hardwareOutputMuted
         self.hardwareInputLevel = hardwareInputLevel
         self.hardwareInputMuted = hardwareInputMuted
-        self.otherProcessesRunningOutput = otherProcessesRunningOutput
+        self.devicesWithOtherOutput = devicesWithOtherOutput
     }
 
     public func device(_ uid: DeviceUID?) -> DeviceInfo? {

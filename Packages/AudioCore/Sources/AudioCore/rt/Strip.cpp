@@ -33,6 +33,11 @@ inline void RaisePeak(std::atomic<float> &peak, float value) SC_REALTIME {
 } // namespace
 
 sc_strip *sc_strip_create(double sample_rate) {
+    // The ramp length is computed from the rate; a NaN, an infinity or an
+    // absurd value from a broken driver must not reach that arithmetic.
+    if (!(sample_rate >= 1.0 && sample_rate <= 1.0e6)) {
+        return nullptr;
+    }
     auto *strip = new (std::nothrow) sc_strip();
     if (strip == nullptr) {
         return nullptr;

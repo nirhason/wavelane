@@ -6,6 +6,8 @@
 # PASS: the audio callback ran, nothing was NaN, and the level is 0.0025 ± 2%.
 #
 # If the system's audio-recording prompt appears, answer it; the check waits.
+# Run it with nothing else playing: for 3 seconds everything on the default
+# output is played at half level, and other sound would spoil the measurement.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/build/Build/Products/Debug/Wavelane.app"
@@ -30,6 +32,13 @@ if "error" in result:
     print("FAIL:", result["error"]); sys.exit(1)
 print(json.dumps(result, sort_keys=True))
 expected = 0.0025
+# The session captures everything playing to the output. The check only means
+# something when the test tone (0.005) is the only sound.
+if result.get("sessionInputPeak", 0) > 0.0055:
+    print("NOT MEASURED: something else is playing (captured %.4f; the tone alone is 0.005)."
+          % result["sessionInputPeak"])
+    print("Pause other audio and run again. Note: this check halves the output's volume for 3 seconds.")
+    sys.exit(2)
 ok = (result["callbacks"] > 200 and result["nanGuardHits"] == 0
       and abs(result["measuredPeak"] - expected) <= expected * 0.02)
 print("PASS" if ok else "FAIL: expected callbacks > 200, no NaN, measuredPeak %.4f ± 2%%" % expected)

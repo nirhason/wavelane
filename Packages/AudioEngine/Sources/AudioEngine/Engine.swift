@@ -81,14 +81,29 @@ public actor Engine {
     private let watchdog: Watchdog
     private let debounce: Duration
     private let watchdogInterval: Duration?
-    private let permissionProbe: @Sendable () async -> CapturePermission?
+    private let permissionProbe: @Sendable (_ keepOwnOutputAudible: Bool) async -> CapturePermission?
+    private let now: @Sendable () -> ContinuousClock.Instant
     private let broadcaster = SnapshotBroadcaster()
 
     private var config = Config()
     private var halState = HALSnapshot()
     private var permission: CapturePermission = .notRequested
-    /// The permission is checked unasked once, before the first session.
-    private var probedUnasked = false
+    /// The probe in flight, if any. It runs outside `exclusive`: the system's
+    /// prompt can stay on screen for as long as the user likes, and the
+    /// engine must keep answering meanwhile.
+    private var probeTask: Task<Void, Never>?
+    /// Sessions are wanted but the permission is not known to be granted.
+    private var needsPermission = false
+    /// After a probe that could not tell: when to try again, and how long
+    /// to wait after the next one.
+    private var probeRetryAt: ContinuousClock.Instant?
+    private var probeRetryDelay = Engine.firstProbeRetry
+    private var ticks = 0
+
+    static let firstProbeRetry: Duration = .seconds(2)
+    static let longestProbeRetry: Duration = .seconds(60)
+    /// A health line goes to the log once in this many watchdog rounds.
+    static let ticksPerHealthLine = 120
     private var plan: [SessionSpec] = []
     private var asleep = false
     private var started = false
@@ -104,7 +119,7 @@ public actor Engine {
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         debounce: Duration = .milliseconds(200),
         watchdogInterval: Duration? = .milliseconds(500),
-        permissionProbe: @escaping @Sendable () async -> CapturePermission? = { nil }
+        permissionProbe: @escaping @Sendable (_ keepOwnOutputAudible: Bool) async -> CapturePermission? = { _ in nil }
     ) {
         self.hal = hal
         builder = sessions
@@ -112,11 +127,12 @@ public actor Engine {
         self.debounce = debounce
         self.watchdogInterval = watchdogInterval
         self.permissionProbe = permissionProbe
+        self.now = now
         let reconciler = Reconciler(builder: sessions, now: now)
         self.reconciler = reconciler
         watchdog = Watchdog(
             reconciler: reconciler,
-            otherAudioRunning: { (try? hal.snapshot().otherProcessesRunningOutput) ?? false },
+            audioDevices: { (try? hal.snapshot().devicesWithOtherOutput) ?? [] },
             now: now
         )
     }
@@ -131,7 +147,7 @@ public actor Engine {
         )
         return Engine(
             hal: SystemHAL(), sessions: SystemSessionBuilder(), store: ConfigStore(directory: directory),
-            permissionProbe: { await CapturePermissionProbe.run() }
+            permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) }
         )
     }
 
@@ -149,6 +165,7 @@ public actor Engine {
         await exclusive {
             self.config = self.store.load()
             self.refreshHAL()
+            Log.engine.info("started: core ABI \(sc_core_abi_version()), \(self.halState.devices.count) devices, output \(self.halState.defaultOutput ?? "none", privacy: .public)")
             await self.replan()
             await self.publish()
         }
@@ -174,14 +191,30 @@ public actor Engine {
     func tick() async {
         await exclusive {
             guard !self.asleep else { return }
-            _ = await self.watchdog.tick()
-            var retry = false
+            let observed = await self.watchdog.tick()
+            self.ticks += 1
+            if self.ticks % Self.ticksPerHealthLine == 0 {
+                for (identity, health) in observed {
+                    Log.engine.info("health \(identity, privacy: .public): callbacks \(health.callbacks), peak \(health.inputPeak), NaN guard \(health.nanGuardHits)")
+                }
+            }
+            // A session that had to be rebuilt may be one whose permission
+            // was taken away: it would run, mute, and deliver silence.
+            if self.permission == .granted, !(await self.watchdog.rebuiltInLastTick).isEmpty {
+                self.startProbe(recheck: true)
+            }
+            var retry = self.needsPermission && self.permission == .notRequested
             for spec in self.plan where await self.reconciler.status(of: spec.identity) == .recovering {
                 retry = true
             }
             if retry { await self.replan() }
             await self.publish()
         }
+    }
+
+    /// Returns once no permission probe is in flight. For tests.
+    func waitForProbe() async {
+        await probeTask?.value
     }
 
     // MARK: Serialisation
@@ -220,8 +253,11 @@ public actor Engine {
             self.pendingEvents.removeAll()
             guard !events.isEmpty else { return }
             let restarted = events.contains(.serviceRestarted)
-            // After a restart every Core Audio object we held is gone.
-            if restarted { await self.reconciler.stopAll() }
+            let kinds = [HALEvent.serviceRestarted, .topologyChanged, .levelsChanged].filter(events.contains)
+            Log.engine.info("audio system changed: \(String(describing: kinds), privacy: .public)")
+            // After a restart every Core Audio object we held is gone, and
+            // the IDs we hold may already name something else.
+            if restarted { await self.reconciler.abandonAll() }
             self.refreshHAL()
             if restarted || events.contains(.topologyChanged) { await self.replan() }
             await self.publish()
@@ -233,6 +269,7 @@ public actor Engine {
     private func perform(_ command: EngineCommand) async {
         switch command {
         case let .selectDevice(uid, role):
+            Log.engine.info("select \(String(describing: role), privacy: .public): \(uid, privacy: .public)")
             try? hal.setDefaultDevice(uid, role: role)
             refreshHAL()
             await replan()
@@ -254,7 +291,9 @@ public actor Engine {
             try? hal.setHardwareMuted(muted, deviceUID: device.uid, scope: .input)
             refreshHAL()
         case .requestCapturePermission:
-            await probePermission()
+            // A running session already has the permission, and a probe
+            // beside it would only disturb what it plays.
+            if await reconciler.running.isEmpty { startProbe(recheck: false) }
         case .retrySoftwareVolume:
             for spec in plan {
                 if case .quarantined = await reconciler.status(of: spec.identity) {
@@ -262,10 +301,12 @@ public actor Engine {
                 }
             }
         case .systemWillSleep:
+            Log.engine.info("sleep: stopping sessions")
             asleep = true
             plan = []
             await reconciler.stopAll()
         case .systemDidWake:
+            Log.engine.info("wake: planning afresh")
             asleep = false
             await reconciler.stopAll()
             refreshHAL()
@@ -283,7 +324,7 @@ public actor Engine {
                 try? hal.setHardwareMuted(false, deviceUID: device.uid, scope: .output)
             }
             refreshHAL()
-        } else if device.outputChannels > 0 {
+        } else if device.supportsSoftwareVolume {
             var entry = config.softwareVolume[device.uid] ?? .init(level: 1, muted: false)
             entry.level = level
             if level > 0 { entry.muted = false }      // moving the slider un-mutes, as the system does
@@ -296,7 +337,7 @@ public actor Engine {
         if device.hasHardwareOutputVolume {
             try? hal.setHardwareMuted(muted, deviceUID: device.uid, scope: .output)
             refreshHAL()
-        } else if device.outputChannels > 0 {
+        } else if device.supportsSoftwareVolume {
             var entry = config.softwareVolume[device.uid] ?? .init(level: 1, muted: false)
             entry.muted = muted
             await store(entry, for: device.uid)
@@ -310,14 +351,53 @@ public actor Engine {
         await replan()
     }
 
-    /// The user asked: check the permission now. The first time, this is
-    /// what makes the system show its prompt.
-    private func probePermission() async {
+    // MARK: Permission
+
+    /// Starts the permission probe unless one is already running. The first
+    /// probe ever is what makes the system show its prompt.
+    ///
+    /// `recheck` is for a permission that was granted and may have been
+    /// taken away: the state stays as it is unless the answer is "refused",
+    /// and the probe leaves this app's own output audible, because a session
+    /// may be playing through it.
+    private func startProbe(recheck: Bool) {
+        guard probeTask == nil else { return }
         let previous = permission
-        permission = .requesting
-        await publish()
-        permission = await permissionProbe() ?? previous
-        await replan()
+        if !recheck { permission = .requesting }
+        Log.engine.info("permission probe started (recheck: \(recheck))")
+        let probe = permissionProbe
+        probeTask = Task { [weak self] in
+            let verdict = await probe(recheck)
+            await self?.finishProbe(verdict, previous: previous, recheck: recheck)
+        }
+    }
+
+    private func finishProbe(_ verdict: CapturePermission?, previous: CapturePermission, recheck: Bool) async {
+        await exclusive {
+            self.probeTask = nil
+            if recheck {
+                if verdict == .denied { self.permission = .denied }
+            } else {
+                self.permission = verdict ?? previous
+                if verdict == nil, self.permission == .notRequested {
+                    // Could not tell (no usable output, a slow start): try
+                    // again later, less and less often.
+                    self.probeRetryAt = self.now().advanced(by: self.probeRetryDelay)
+                    self.probeRetryDelay = min(self.probeRetryDelay * 2, Self.longestProbeRetry)
+                } else {
+                    self.probeRetryAt = nil
+                    self.probeRetryDelay = Self.firstProbeRetry
+                }
+            }
+            Log.engine.info("permission probe: \(verdict.map { "\($0)" } ?? "inconclusive", privacy: .public); permission is now \(String(describing: self.permission), privacy: .public)")
+            await self.replan()
+            await self.publish()
+        }
+    }
+
+    private var probeIsDue: Bool {
+        guard let probeRetryAt else { return true }
+        return now() >= probeRetryAt
     }
 
     // MARK: Plan
@@ -328,16 +408,12 @@ public actor Engine {
 
     private func replan() async {
         guard !asleep else { return }
+        let wanted = GraphPlanner.wants(config: config, snapshot: halState)
+        needsPermission = !wanted.isEmpty && permission != .granted
+        // The answer has to be known before a session that mutes other apps
+        // is started; the probe finds it out and comes back here.
+        if needsPermission, permission == .notRequested, probeIsDue { startProbe(recheck: false) }
         plan = GraphPlanner.plan(config: config, snapshot: halState, permission: permission)
-        // A refused tap starts normally and delivers silence, so the answer
-        // has to be known before a session that mutes other apps is started.
-        if permission == .notRequested, !probedUnasked, !plan.isEmpty, await reconciler.running.isEmpty {
-            probedUnasked = true
-            permission = .requesting
-            await publish()
-            permission = await permissionProbe() ?? .notRequested
-            plan = GraphPlanner.plan(config: config, snapshot: halState, permission: permission)
-        }
         let failures = await reconciler.reconcile(plan)
         if failures.contains(where: { $0.error as? SessionError == .permissionDenied }) {
             permission = .denied
@@ -358,7 +434,7 @@ public actor Engine {
                 muted: halState.hardwareOutputMuted ?? false, control: .hardware
             )
         }
-        guard device.outputChannels > 0 else {
+        guard device.supportsSoftwareVolume else {
             return EndpointState(deviceUID: device.uid, level: 1, muted: false, control: .unavailable)
         }
         let entry = config.softwareVolume[device.uid] ?? .init(level: 1, muted: false)

@@ -127,4 +127,14 @@ import Testing
         #expect(outSamples == [0.1, -0.1, 0.2, -0.2])
         #expect(extraSamples.allSatisfy { $0 == 0 })
     }
+
+    /// A broken driver can report any sample rate; the ramp length is
+    /// computed from it, so an unusable one must not get as far as a strip.
+    @Test func createRejectsUnusableSampleRates() {
+        #expect(sc_strip_create(.nan) == nil)
+        #expect(sc_strip_create(.infinity) == nil)
+        #expect(sc_strip_create(0) == nil)
+        #expect(sc_strip_create(-48_000) == nil)
+        #expect(sc_strip_create(1e12) == nil)
+    }
 }

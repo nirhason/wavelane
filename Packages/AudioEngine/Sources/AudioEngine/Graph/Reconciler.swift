@@ -19,6 +19,8 @@ struct BuildFailure: Sendable {
 actor Reconciler {
     static let failureWindow: Duration = .seconds(60)
     static let failureLimit = 3
+    /// How long to wait after the first and the second failed build.
+    static let retryDelays: [Duration] = [.seconds(1), .seconds(3)]
 
     private let builder: any SessionBuilding
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -29,6 +31,7 @@ actor Reconciler {
     private var wanted: [String: SessionSpec] = [:]
     private var failures: [String: [ContinuousClock.Instant]] = [:]
     private var quarantined: [String: String] = [:]
+    private var nextAttempt: [String: ContinuousClock.Instant] = [:]
 
     init(builder: any SessionBuilding, now: @escaping @Sendable () -> ContinuousClock.Instant) {
         self.builder = builder
@@ -50,13 +53,18 @@ actor Reconciler {
         for identity in order where wanted[identity] == nil {
             await stopSession(identity)
         }
+        // An identity that is no longer wanted gets a fresh start if it
+        // comes back (the device was unplugged, or set to full level).
+        failures = failures.filter { wanted[$0.key] != nil }
+        quarantined = quarantined.filter { wanted[$0.key] != nil }
+        nextAttempt = nextAttempt.filter { wanted[$0.key] != nil }
 
         var result: [BuildFailure] = []
         for spec in desired {
             let identity = spec.identity
             if let session = live[identity] {
                 if previous[identity] != spec { session.setGain(spec.gain) }
-            } else if quarantined[identity] == nil, let failure = await build(spec) {
+            } else if quarantined[identity] == nil, attemptIsDue(identity), let failure = await build(spec) {
                 result.append(failure)
             }
         }
@@ -68,6 +76,7 @@ actor Reconciler {
     @discardableResult
     func rebuild(identity: String) async -> BuildFailure? {
         guard let spec = wanted[identity] else { return nil }
+        Log.sessions.info("rebuilding \(identity, privacy: .public)")
         await stopSession(identity)
         let failure = await build(spec)
         if failure == nil { quarantined[identity] = nil }
@@ -75,6 +84,7 @@ actor Reconciler {
     }
 
     func quarantine(identity: String, reason: String) async {
+        Log.sessions.error("quarantined \(identity, privacy: .public): \(reason, privacy: .public)")
         await stopSession(identity)
         quarantined[identity] = reason
     }
@@ -88,13 +98,34 @@ actor Reconciler {
         wanted.removeAll()
         failures.removeAll()
         quarantined.removeAll()
+        nextAttempt.removeAll()
         for session in sessions { await session.stop() }
+    }
+
+    /// After the audio service restarted: every object ID the sessions hold
+    /// is stale and may now name something else, so nothing is called on them.
+    func abandonAll() {
+        let sessions = running
+        live.removeAll()
+        order.removeAll()
+        wanted.removeAll()
+        failures.removeAll()
+        quarantined.removeAll()
+        nextAttempt.removeAll()
+        Log.sessions.info("abandoned \(sessions.count) session(s) after an audio service restart")
+        for session in sessions { session.abandon() }
+    }
+
+    private func attemptIsDue(_ identity: String) -> Bool {
+        guard let due = nextAttempt[identity] else { return true }
+        return now() >= due
     }
 
     private func stopSession(_ identity: String) async {
         guard let session = live.removeValue(forKey: identity) else { return }
         order.removeAll { $0 == identity }
         await session.stop()
+        Log.sessions.info("stopped \(identity, privacy: .public)")
     }
 
     private func build(_ spec: SessionSpec) async -> BuildFailure? {
@@ -104,13 +135,21 @@ actor Reconciler {
             live[identity] = session
             order.append(identity)
             failures[identity] = nil
+            nextAttempt[identity] = nil
+            Log.sessions.info("started \(identity, privacy: .public) at gain \(spec.gain)")
             return nil
         } catch {
             let moment = now()
             var recent = (failures[identity] ?? []).filter { $0.duration(to: moment) < Self.failureWindow }
             recent.append(moment)
             failures[identity] = recent
-            if recent.count >= Self.failureLimit { quarantined[identity] = "\(error)" }
+            if recent.count >= Self.failureLimit {
+                quarantined[identity] = "\(error)"
+                nextAttempt[identity] = nil
+            } else {
+                nextAttempt[identity] = moment.advanced(by: Self.retryDelays[min(recent.count, Self.retryDelays.count) - 1])
+            }
+            Log.sessions.error("could not start \(identity, privacy: .public) (failure \(recent.count) in the last minute): \(String(describing: error), privacy: .public)")
             return BuildFailure(identity: identity, error: error)
         }
     }

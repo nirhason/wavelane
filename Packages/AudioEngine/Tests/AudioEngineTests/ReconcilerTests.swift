@@ -66,6 +66,7 @@ import Testing
         #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .recovering)
 
         builder.failWith(nil)
+        clock.advance(by: .seconds(1))
         #expect(await reconciler.reconcile([deviceVolumeSpec()]).isEmpty)
         #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .running)
     }
@@ -100,7 +101,10 @@ import Testing
     @Test func stopAllClearsQuarantine() async {
         let reconciler = makeReconciler()
         builder.failWith(SessionError.unsupportedFormat("test"))
-        for _ in 1...3 { await reconciler.reconcile([deviceVolumeSpec()]) }
+        for _ in 1...3 {
+            await reconciler.reconcile([deviceVolumeSpec()])
+            clock.advance(by: .seconds(5))
+        }
         await reconciler.stopAll()
         #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .inactive)
 
@@ -130,7 +134,10 @@ import Testing
     @Test func successfulManualRebuildClearsQuarantine() async {
         let reconciler = makeReconciler()
         builder.failWith(SessionError.unsupportedFormat("test"))
-        for _ in 1...3 { await reconciler.reconcile([deviceVolumeSpec()]) }
+        for _ in 1...3 {
+            await reconciler.reconcile([deviceVolumeSpec()])
+            clock.advance(by: .seconds(5))
+        }
         builder.failWith(nil)
         await reconciler.rebuild(identity: deviceVolumeSpec().identity)
         #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .running)
@@ -144,5 +151,58 @@ import Testing
         #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .quarantined(reason: "stopped responding"))
         await reconciler.reconcile([deviceVolumeSpec()])
         #expect(builder.makeCount == 1)
+    }
+
+    /// Without a pause, anything that fails for one second (a display still
+    /// waking, say) would use up all three attempts and be quarantined.
+    @Test func aFailedBuildWaitsBeforeTheNextAttempt() async {
+        let reconciler = makeReconciler()
+        builder.failWith(SessionError.unsupportedFormat("test"))
+        for _ in 1...3 { await reconciler.reconcile([deviceVolumeSpec()]) }
+        #expect(builder.makeCount == 1)
+        #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .recovering)
+
+        clock.advance(by: .seconds(1))
+        for _ in 1...3 { await reconciler.reconcile([deviceVolumeSpec()]) }
+        #expect(builder.makeCount == 2)
+
+        clock.advance(by: .seconds(2))
+        await reconciler.reconcile([deviceVolumeSpec()])
+        #expect(builder.makeCount == 2)
+        clock.advance(by: .seconds(1))
+        await reconciler.reconcile([deviceVolumeSpec()])
+        #expect(builder.makeCount == 3)
+        guard case .quarantined = await reconciler.status(of: deviceVolumeSpec().identity) else {
+            Issue.record("expected quarantine")
+            return
+        }
+    }
+
+    /// Unplugging the device, or setting it back to full level, and coming
+    /// back is a fresh start.
+    @Test func anIdentityThatLeftThePlanStartsFresh() async {
+        let reconciler = makeReconciler()
+        builder.failWith(SessionError.unsupportedFormat("test"))
+        for _ in 1...3 {
+            await reconciler.reconcile([deviceVolumeSpec()])
+            clock.advance(by: .seconds(5))
+        }
+        await reconciler.reconcile([])
+        #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .inactive)
+        builder.failWith(nil)
+        await reconciler.reconcile([deviceVolumeSpec()])
+        #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .running)
+    }
+
+    /// After the audio service restarted, the object IDs a session holds are
+    /// stale and may name someone else's objects: drop them, call nothing.
+    @Test func abandonAllDropsSessionsWithoutTouchingThem() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([deviceVolumeSpec()])
+        await reconciler.abandonAll()
+        #expect(builder.sessions[0].abandonCount == 1)
+        #expect(builder.sessions[0].stopCount == 0)
+        #expect(await reconciler.running.isEmpty)
+        #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .inactive)
     }
 }

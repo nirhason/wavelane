@@ -31,19 +31,35 @@ public enum CapturePermissionProbe {
         return nil
     }
 
+    /// The output the probe's private aggregate is built on: the default one,
+    /// unless it also has inputs (which would join the aggregate).
+    static func device(in snapshot: HALSnapshot) -> DeviceInfo? {
+        func usable(_ device: DeviceInfo) -> Bool {
+            device.isAlive && device.outputChannels > 0 && device.inputChannels == 0
+                && device.sampleRate.isFinite && device.sampleRate >= 1
+        }
+        if let preferred = snapshot.device(snapshot.defaultOutput), usable(preferred) { return preferred }
+        return snapshot.devices.first(where: usable)
+    }
+
     /// `nil` when the probe could not tell (no usable output device, say).
-    public static func run() async -> CapturePermission? {
-        guard let measurement = await measure() else { return nil }
+    ///
+    /// `keepOwnOutputAudible`: pass true while a session is running. The
+    /// probe then does not mute this process, which would silence what the
+    /// session is playing; the price is that the −72 dBFS tone is not muted
+    /// either.
+    public static func run(keepOwnOutputAudible: Bool = false) async -> CapturePermission? {
+        guard let measurement = await measure(keepOwnOutputAudible: keepOwnOutputAudible) else { return nil }
         return verdict(callbacks: measurement.callbacks, inputPeak: measurement.inputPeak)
     }
 
-    static func measure() async -> Measurement? {
+    static func measure(keepOwnOutputAudible: Bool = false) async -> Measurement? {
         guard let snapshot = try? SystemHAL().snapshot(),
-              let device = snapshot.device(snapshot.defaultOutput), device.outputChannels > 0,
+              let device = device(in: snapshot),
               let own = AudioObject.processObject(forPID: getpid()) else { return nil }
 
         let tap = CATapDescription(stereoMixdownOfProcesses: [own])
-        tap.muteBehavior = .mutedWhenTapped
+        tap.muteBehavior = keepOwnOutputAudible ? .unmuted : .mutedWhenTapped
         guard let io = try? TapIO(
             tap: tap, name: SessionNaming.prefix + "permission-probe",
             outputDeviceUID: device.uid, sampleRate: device.sampleRate

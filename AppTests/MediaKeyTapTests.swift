@@ -45,6 +45,9 @@ import Testing
         #expect(!MediaKeyPolicy.shouldIntercept(snapshot(control: .unavailable)))
         #expect(!MediaKeyPolicy.shouldIntercept(snapshot(control: .software, keysEnabled: false)))
         #expect(!MediaKeyPolicy.shouldIntercept(snapshot(control: .software, permission: .denied)))
+        // While the system's prompt is up our volume cannot work yet; a key
+        // taken now would do nothing the user can hear.
+        #expect(!MediaKeyPolicy.shouldIntercept(snapshot(control: .software, permission: .requesting)))
         #expect(!MediaKeyPolicy.shouldIntercept(snapshot(control: .software, status: .quarantined(reason: "x"))))
     }
 

@@ -9,7 +9,9 @@ actor Watchdog {
     }
 
     private let reconciler: Reconciler
-    private let otherAudioRunning: @Sendable () -> Bool
+    private let audioDevices: @Sendable () -> Set<DeviceUID>
+    /// The identities the latest `tick()` rebuilt.
+    private(set) var rebuiltInLastTick: [String] = []
     private let now: @Sendable () -> ContinuousClock.Instant
     private let policy: @Sendable (WatchdogObservation) -> WatchdogAction
 
@@ -18,12 +20,12 @@ actor Watchdog {
 
     init(
         reconciler: Reconciler,
-        otherAudioRunning: @escaping @Sendable () -> Bool,
+        audioDevices: @escaping @Sendable () -> Set<DeviceUID>,
         now: @escaping @Sendable () -> ContinuousClock.Instant,
         policy: @escaping @Sendable (WatchdogObservation) -> WatchdogAction = WatchdogPolicy.action(for:)
     ) {
         self.reconciler = reconciler
-        self.otherAudioRunning = otherAudioRunning
+        self.audioDevices = audioDevices
         self.now = now
         self.policy = policy
     }
@@ -32,19 +34,23 @@ actor Watchdog {
     /// have to read health a second time (peaks reset on every read).
     @discardableResult
     func tick() async -> [String: SessionHealth] {
+        rebuiltInLastTick = []
         let sessions = await reconciler.running
         guard !sessions.isEmpty else {
             tracks.removeAll()
             return [:]
         }
         let moment = now()
-        let audioExpected = otherAudioRunning()
+        let playing = audioDevices()
         let identities = Set(sessions.map(\.spec.identity))
         tracks = tracks.filter { identities.contains($0.key) }
         var observed: [String: SessionHealth] = [:]
 
         for session in sessions {
             let identity = session.spec.identity
+            // Only audio headed for this session's own device counts: a
+            // session on an idle device is idle, whatever plays elsewhere.
+            let audioExpected = playing.contains(session.spec.deviceUID)
             let health = session.health()
             observed[identity] = health
             var track = tracks[identity] ?? Track(callbacks: health.callbacks, lastAdvance: moment, lastSound: moment)
@@ -67,11 +73,14 @@ actor Watchdog {
             case .none:
                 break
             case .rebuild:
+                Log.watchdog.error("rebuild \(identity, privacy: .public): no callbacks for \(observation.secondsSinceCallbacksAdvanced) s, silent for \(observation.secondsSilentWhileAudioExpected) s, \(recent.count) rebuild(s) in the last minute")
                 rebuilds[identity] = recent + [moment]
+                rebuiltInLastTick.append(identity)
                 // The fresh session starts with a fresh grace period.
                 tracks[identity] = Track(callbacks: 0, lastAdvance: moment, lastSound: moment)
                 await reconciler.rebuild(identity: identity)
             case .quarantine:
+                Log.watchdog.error("quarantine \(identity, privacy: .public): no callbacks for \(observation.secondsSinceCallbacksAdvanced) s after \(recent.count) rebuilds")
                 tracks[identity] = nil
                 await reconciler.quarantine(identity: identity, reason: "The audio session stopped responding repeatedly.")
             }

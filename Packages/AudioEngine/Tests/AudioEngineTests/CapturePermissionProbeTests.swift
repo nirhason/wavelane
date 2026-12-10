@@ -31,4 +31,31 @@ import Testing
         #expect(samples.map { abs(Int($0)) }.max() == 8)
         #expect(samples.contains { $0 != 0 })
     }
+
+    private func device(_ uid: String, out: Int = 2, in input: Int = 0, rate: Double = 48_000, alive: Bool = true) -> DeviceInfo {
+        DeviceInfo(
+            uid: uid, name: uid, transport: .usb, outputChannels: out, inputChannels: input,
+            sampleRate: rate, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: alive
+        )
+    }
+
+    @Test func probesThroughTheDefaultOutputWhenItHasNoInputs() {
+        let snapshot = HALSnapshot(devices: [device("a"), device("b")], defaultOutput: "b")
+        #expect(CapturePermissionProbe.device(in: snapshot)?.uid == "b")
+    }
+
+    /// An output that also has inputs would put its microphone in the probe's
+    /// aggregate; another output is used instead.
+    @Test func avoidsAnOutputThatAlsoHasInputs() {
+        let snapshot = HALSnapshot(devices: [device("headset", in: 1), device("mic", out: 0, in: 1), device("b")], defaultOutput: "headset")
+        #expect(CapturePermissionProbe.device(in: snapshot)?.uid == "b")
+    }
+
+    @Test func noUsableOutputMeansNoProbe() {
+        let snapshot = HALSnapshot(
+            devices: [device("headset", in: 1), device("dead", alive: false), device("odd", rate: .nan)],
+            defaultOutput: "headset"
+        )
+        #expect(CapturePermissionProbe.device(in: snapshot) == nil)
+    }
 }
