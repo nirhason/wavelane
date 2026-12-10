@@ -1,0 +1,16 @@
+// Single source of truth for product identity.
+// The name is a working codename; change it here (and only here) once the
+// real product name is chosen. It feeds bundle IDs, device UIDs and the
+// text of the system permission prompts.
+SC_PRODUCT_NAME = SoundControl
+SC_BUNDLE_ID_PREFIX = dev.soundcontrol
+
+MACOSX_DEPLOYMENT_TARGET = 26.0
+ARCHS = arm64
+SWIFT_VERSION = 6.0
+ENABLE_HARDENED_RUNTIME = YES
+CODE_SIGN_STYLE = Automatic
+
+// Per-developer signing settings (DEVELOPMENT_TEAM = ...) live in
+// Config/Local.xcconfig, which is not committed.
+#include? "Local.xcconfig"

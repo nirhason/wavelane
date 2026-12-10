@@ -1,0 +1,24 @@
+# Xcode / SwiftPM
+build/
+DerivedData/
+.build/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+*.xcuserstate
+.swiftpm/
+
+# macOS
+.DS_Store
+
+# Release artefacts
+*.dmg
+*.pkg
+dist/
+
+# Local session tooling
+.remember/
+.claude/settings.local.json
+
+# Per-developer signing settings
+Config/Local.xcconfig

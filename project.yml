@@ -1,0 +1,90 @@
+name: SoundControl
+options:
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+configFiles:
+  Debug: Config/Product.xcconfig
+  Release: Config/Product.xcconfig
+packages:
+  AudioCore:
+    path: Packages/AudioCore
+  AudioEngine:
+    path: Packages/AudioEngine
+targets:
+  App:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+    dependencies:
+      - package: AudioEngine
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: $(SC_PRODUCT_NAME)
+        LSUIElement: true
+        NSAudioCaptureUsageDescription: Lets you control the volume, effects and routing of other apps' audio.
+        NSMicrophoneUsageDescription: Lets you route microphones and other inputs into virtual audio devices.
+    settings:
+      base:
+        PRODUCT_NAME: $(SC_PRODUCT_NAME)
+        PRODUCT_BUNDLE_IDENTIFIER: $(SC_BUNDLE_ID_PREFIX).app
+  SpikeLab:
+    type: application
+    platform: macOS
+    sources:
+      - path: Spikes/SpikeLab
+    info:
+      path: Spikes/SpikeLab/Info.plist
+      properties:
+        LSUIElement: true
+        NSAudioCaptureUsageDescription: Measures how process taps behave (development spike).
+        NSMicrophoneUsageDescription: Reads back the spike loopback device (development spike).
+    entitlements:
+      path: Spikes/SpikeLab/SpikeLab.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
+    settings:
+      base:
+        PRODUCT_NAME: SpikeLab
+        PRODUCT_BUNDLE_IDENTIFIER: $(SC_BUNDLE_ID_PREFIX).spikelab
+        SWIFT_VERSION: 5.0
+  SpikeDriver:
+    type: bundle
+    platform: macOS
+    sources:
+      - path: Spikes/LoopbackDriver
+        excludes: ["Info.plist"]
+      - path: Vendor/libASPL/src
+        excludes: ["**/*.json"]
+    settings:
+      base:
+        PRODUCT_NAME: SCSpikeLoopback
+        PRODUCT_BUNDLE_IDENTIFIER: $(SC_BUNDLE_ID_PREFIX).spike.driver
+        WRAPPER_EXTENSION: driver
+        INFOPLIST_FILE: Spikes/LoopbackDriver/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        HEADER_SEARCH_PATHS: $(SRCROOT)/Vendor/libASPL/include
+        CLANG_CXX_LANGUAGE_STANDARD: c++17
+        GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+        SKIP_INSTALL: YES
+    dependencies:
+      - sdk: CoreAudio.framework
+      - sdk: CoreFoundation.framework
+schemes:
+  SpikeDriver:
+    build:
+      targets:
+        SpikeDriver: all
+  SpikeLab:
+    build:
+      targets:
+        SpikeLab: all
+  App:
+    build:
+      targets:
+        App: all
+    run:
+      config: Debug
