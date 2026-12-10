@@ -279,9 +279,16 @@ private final class Listener: @unchecked Sendable {
     private let queue: DispatchQueue
     private let handler: () -> Void
     private let lock = NSLock()
-    /// The pointer handed to the system, which owns one reference to this
-    /// object for as long as the registration lasts. Nil when not registered.
-    private var context: UnsafeMutableRawPointer?
+
+    /// A listener is registered at most once in its life.
+    private enum State {
+        case new
+        /// The pointer handed to the system, which owns one reference to
+        /// this object for as long as the registration lasts.
+        case registered(UnsafeMutableRawPointer)
+        case removed
+    }
+    private var state = State.new
 
     init(object: AudioObjectID, address: AudioObjectPropertyAddress, queue: DispatchQueue, handler: @escaping () -> Void) {
         self.object = object
@@ -290,13 +297,16 @@ private final class Listener: @unchecked Sendable {
         self.handler = handler
     }
 
-    private var isRegistered: Bool { lock.withLock { context != nil } }
+    private var isRegistered: Bool {
+        lock.withLock { if case .registered = state { true } else { false } }
+    }
 
     /// Runs on a thread of the system's choosing.
     private static let proc: AudioObjectPropertyListenerProc = { _, _, _, context in
         guard let context else { return noErr }
-        // Valid: the registration holds a reference, and `remove()` gives a
-        // call already on its way ten seconds before letting go of it.
+        // Valid: the registration owns a reference, given back no sooner
+        // than ten seconds after the system confirmed the removal. The local
+        // below is a second, strong reference for the rest of this call.
         let listener = Unmanaged<Listener>.fromOpaque(context).takeUnretainedValue()
         listener.queue.async { if listener.isRegistered { listener.handler() } }
         return noErr
@@ -305,29 +315,38 @@ private final class Listener: @unchecked Sendable {
     func add() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard context == nil else { return true }
+        guard case .new = state else { return false }
         let retained = Unmanaged.passRetained(self).toOpaque()
         var address = address
         guard AudioObjectAddPropertyListener(object, &address, Self.proc, retained) == noErr else {
             Unmanaged<Listener>.fromOpaque(retained).release()
+            state = .removed
             return false
         }
-        context = retained
+        state = .registered(retained)
         return true
     }
 
     func remove() {
         let registered: UnsafeMutableRawPointer? = lock.withLock {
-            defer { context = nil }
-            return context
+            guard case let .registered(pointer) = state else { return nil }
+            // From here on the handler is never run again, whatever the
+            // system does, and this listener can never be registered again.
+            state = .removed
+            return pointer
         }
         guard let registered else { return }
         var address = address
         let status = AudioObjectRemovePropertyListener(object, &address, Self.proc, registered)
-        // A device that has gone took its listeners with it. Any other
-        // failure means the system may still call us: then the reference is
-        // never given back, which costs a few bytes and can never dangle.
-        guard status == noErr || status == kAudioHardwareBadObjectError else { return }
+        guard status == noErr else {
+            // The object is gone, or the system refused. Either way it is
+            // not known that the system has let go, so the reference is
+            // kept for good: a few bytes, and it can never dangle.
+            if status != kAudioHardwareBadObjectError {
+                Log.engine.error("could not remove a listener from object \(self.object): \(status)")
+            }
+            return
+        }
         let reference = Unmanaged<Listener>.fromOpaque(registered)
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10) { reference.release() }
     }
