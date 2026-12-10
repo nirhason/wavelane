@@ -26,7 +26,10 @@ public struct SessionSpec: Sendable, Equatable {
     /// Two specs with the same identity are the same session: a difference in
     /// anything else (gain) is applied live. A different identity means tear
     /// down and rebuild, which is why the sample rate is part of it.
-    public var identity: String { "\(kind.rawValue):\(deviceUID):\(Int(sampleRate))" }
+    public var identity: String {
+        // Never trap on a rate a driver made up (NaN, infinity).
+        "\(kind.rawValue):\(deviceUID):\(Int(exactly: sampleRate.rounded()) ?? 0)"
+    }
 }
 
 public struct SessionHealth: Sendable, Equatable {

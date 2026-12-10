@@ -1,0 +1,108 @@
+@testable import AudioEngine
+import Foundation
+import Testing
+
+/// The watchdog's bookkeeping, with a fixed policy so that these tests do not
+/// depend on the thresholds the owner picks.
+@Suite struct WatchdogTests {
+    let builder = FakeSessionBuilder()
+    let clock = FakeClock()
+    let audioRunning = Flag(true)
+
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Bool
+        init(_ value: Bool) { self.value = value }
+        var isSet: Bool { lock.withLock { value } }
+        func set(_ newValue: Bool) { lock.withLock { value = newValue } }
+    }
+
+    final class Log: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [WatchdogObservation] = []
+        var all: [WatchdogObservation] { lock.withLock { entries } }
+        func add(_ entry: WatchdogObservation) { lock.withLock { entries.append(entry) } }
+    }
+
+    static let testPolicy: @Sendable (WatchdogObservation) -> WatchdogAction = { observation in
+        if observation.rebuildsInLastMinute >= 3 { return .quarantine }
+        return observation.secondsSinceCallbacksAdvanced > 1 ? .rebuild : .none
+    }
+
+    private func make(
+        policy: @escaping @Sendable (WatchdogObservation) -> WatchdogAction = testPolicy
+    ) async -> (Reconciler, Watchdog) {
+        let reconciler = Reconciler(builder: builder, now: { [clock] in clock.now })
+        await reconciler.reconcile([deviceVolumeSpec()])
+        let watchdog = Watchdog(
+            reconciler: reconciler,
+            otherAudioRunning: { [audioRunning] in audioRunning.isSet },
+            now: { [clock] in clock.now },
+            policy: policy
+        )
+        return (reconciler, watchdog)
+    }
+
+    @Test func stalledFakeSessionIsRebuiltOnce() async {
+        let (_, watchdog) = await make()
+        await watchdog.tick()
+        clock.advance(by: .seconds(2))
+        await watchdog.tick()
+        #expect(builder.makeCount == 2)
+        await watchdog.tick()                       // the fresh session gets a fresh grace period
+        #expect(builder.makeCount == 2)
+    }
+
+    @Test func advancingCallbacksKeepTheSessionAlive() async {
+        let (_, watchdog) = await make()
+        for count in 1...10 {
+            builder.sessions[0].report(callbacks: UInt64(count) * 100, inputPeak: 0.2)
+            clock.advance(by: .milliseconds(500))
+            await watchdog.tick()
+        }
+        #expect(builder.makeCount == 1)
+    }
+
+    @Test func noCallbacksWhileNothingPlaysIsNotAStall() async {
+        // With tap auto-start, IO legitimately idles until something plays.
+        audioRunning.set(false)
+        let (_, watchdog) = await make()
+        for _ in 1...10 {
+            clock.advance(by: .seconds(2))
+            await watchdog.tick()
+        }
+        #expect(builder.makeCount == 1)
+    }
+
+    @Test func silenceIsMeasuredOnlyWhileAudioIsExpected() async {
+        let log = Log()
+        let (_, watchdog) = await make(policy: { log.add($0); return .none })
+        builder.sessions[0].report(callbacks: 1, inputPeak: 0)
+        await watchdog.tick()
+        clock.advance(by: .seconds(3))
+        builder.sessions[0].report(callbacks: 2, inputPeak: 0)
+        await watchdog.tick()
+        #expect(log.all.last?.secondsSilentWhileAudioExpected == 3)
+
+        audioRunning.set(false)
+        clock.advance(by: .seconds(3))
+        builder.sessions[0].report(callbacks: 3, inputPeak: 0)
+        await watchdog.tick()
+        #expect(log.all.last?.secondsSilentWhileAudioExpected == 0)
+    }
+
+    @Test func repeatedStallsEndInQuarantine() async {
+        let (reconciler, watchdog) = await make()
+        await watchdog.tick()
+        for _ in 1...4 {
+            clock.advance(by: .seconds(2))
+            await watchdog.tick()
+        }
+        #expect(builder.makeCount == 4)             // the original and three rebuilds
+        guard case .quarantined = await reconciler.status(of: deviceVolumeSpec().identity) else {
+            Issue.record("expected quarantine")
+            return
+        }
+        #expect(await reconciler.running.isEmpty)
+    }
+}

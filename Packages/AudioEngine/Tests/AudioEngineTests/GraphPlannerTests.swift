@@ -87,6 +87,20 @@ import Testing
         #expect(at48.identity != at44.identity)
     }
 
+    @Test func unusableSampleRateGetsNoSession() {
+        // A driver can report anything; a session needs a real rate.
+        let config = Self.config("dell", level: 0.5)
+        for rate in [0, -48_000, Double.nan, Double.infinity] {
+            #expect(plan(config, Self.snapshot(default: "dell", display: Self.display(sampleRate: rate))).isEmpty)
+        }
+    }
+
+    @Test func identityOfAnUnusableRateDoesNotTrap() {
+        let spec = SessionSpec(kind: .deviceVolume, deviceUID: "dell", sampleRate: .nan, gain: 1)
+        #expect(spec.identity == "deviceVolume:dell:0")
+        #expect(SessionSpec(kind: .deviceVolume, deviceUID: "dell", sampleRate: 44_100, gain: 1).identity == "deviceVolume:dell:44100")
+    }
+
     @Test func gainChangeKeepsIdentity() throws {
         let quiet = try #require(plan(Self.config("dell", level: 0.2), Self.snapshot(default: "dell")).first)
         let louder = try #require(plan(Self.config("dell", level: 0.8), Self.snapshot(default: "dell")).first)

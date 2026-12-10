@@ -6,6 +6,7 @@ public enum GraphPlanner {
         guard permission != .denied,
               let device = snapshot.device(snapshot.defaultOutput),
               device.isAlive, device.outputChannels > 0, !device.hasHardwareOutputVolume,
+              device.sampleRate.isFinite, device.sampleRate >= 1,
               let volume = config.softwareVolume[device.uid],
               volume.muted || volume.level < 1 else { return [] }
         // Untouched audio is never captured: full level and unmuted plans nothing.
