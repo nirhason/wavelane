@@ -34,7 +34,22 @@ targets:
     settings:
       base:
         PRODUCT_NAME: $(SC_PRODUCT_NAME)
+        # Fixed, so tests can import the app whatever the product is called.
+        PRODUCT_MODULE_NAME: MenuBarApp
         PRODUCT_BUNDLE_IDENTIFIER: $(SC_BUNDLE_ID_PREFIX).app
+  AppTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: AppTests
+    dependencies:
+      - target: App
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(SC_BUNDLE_ID_PREFIX).apptests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/$(SC_PRODUCT_NAME).app/Contents/MacOS/$(SC_PRODUCT_NAME)
+        BUNDLE_LOADER: $(TEST_HOST)
   SpikeLab:
     type: application
     platform: macOS
@@ -90,5 +105,9 @@ schemes:
     build:
       targets:
         App: all
+    test:
+      config: Debug
+      targets:
+        - AppTests
     run:
       config: Debug

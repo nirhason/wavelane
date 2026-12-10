@@ -4,6 +4,7 @@ import SwiftUI
 struct MixerView: View {
     let model: MixerModel
     var onHeightChange: (CGFloat) -> Void = { _ in }
+    var onShowPermissions: () -> Void = {}
 
     private var snapshot: EngineSnapshot { model.snapshot }
 
@@ -80,6 +81,8 @@ struct MixerView: View {
         HStack {
             Spacer()
             Menu {
+                Button("Permissions…", action: onShowPermissions)
+                Divider()
                 Button("Quit \(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Wavelane")") {
                     NSApplication.shared.terminate(nil)
                 }

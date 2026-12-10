@@ -3,16 +3,70 @@ import AudioEngine
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let engine = Engine.live()
+    private var engine: Engine?
     private var model: MixerModel?
     private var statusItemController: StatusItemController?
+    private var mediaKeys: MediaKeyTap?
+    private var onboarding: OnboardingWindowController?
+    private let hud = VolumeHUD()
+    private var permissionTimer: Timer?
+    private var observers: [NSObjectProtocol] = []
+
+    /// When the unit tests host the app, it must not touch the audio system
+    /// or put an icon in the menu bar.
+    private var isHostingTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !isHostingTests else { return }
+
+        let engine = Engine.live()
         let model = MixerModel(engine: engine)
         let controller = StatusItemController(model: model)
+        self.engine = engine
         self.model = model
         statusItemController = controller
-        Task { [engine] in await engine.start() }
+        Task { await engine.start() }
+
+        startMediaKeys(model: model)
+        forwardSleepAndWake(model: model)
+
+        let onboarding = OnboardingWindowController(model: model)
+        self.onboarding = onboarding
+        controller.onShowPermissions = { onboarding.show() }
+        onboarding.showIfFirstLaunch()
+
+        #if DEBUG
+        showDevelopmentAids(controller: controller)
+        #endif
+    }
+
+    #if DEBUG
+    /// Launch flags used to capture screenshots during development.
+    private func showDevelopmentAids(controller: StatusItemController) {
+        if CommandLine.arguments.contains("--show-permissions") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [onboarding] in
+                onboarding?.show()
+                if let frame = onboarding?.window?.frame {
+                    let screenHeight = NSScreen.screens.first?.frame.height ?? 0
+                    print("permissions \(Int(frame.minX)),\(Int(screenHeight - frame.maxY)),\(Int(frame.width)),\(Int(frame.height))")
+                    fflush(stdout)
+                }
+            }
+        }
+        // Development aid: show the volume HUD for a screenshot.
+        if CommandLine.arguments.contains("--show-hud") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [hud] in
+                hud.show(level: 0.578125, muted: false, deviceName: "DELL U2723QE")
+                if let screen = NSScreen.main?.frame {
+                    let top = (NSScreen.screens.first?.frame.height ?? 0) - (screen.minY + VolumeHUD.bottomOffset + VolumeHUDView.size.height)
+                    print("hud \(Int(screen.midX - VolumeHUDView.size.width / 2)),\(Int(top)),\(Int(VolumeHUDView.size.width)),\(Int(VolumeHUDView.size.height))")
+                    fflush(stdout)
+                }
+            }
+        }
 
         // Development aid: open the panel at launch and print where it is.
         if CommandLine.arguments.contains("--show-panel") {
@@ -26,5 +80,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+    #endif
+
+    private func startMediaKeys(model: MixerModel) {
+        let hud = self.hud
+        let tap = MediaKeyTap(
+            shouldIntercept: { [weak model] in model.map { MediaKeyPolicy.shouldIntercept($0.snapshot) } ?? false },
+            handle: { [weak model] action in
+                model?.send(MediaKeyPolicy.command(for: action)) { snapshot in
+                    let name = snapshot.devices.first { $0.uid == snapshot.output.deviceUID }?.name ?? "Output"
+                    hud.show(level: snapshot.output.level, muted: snapshot.output.muted, deviceName: name)
+                }
+            }
+        )
+        mediaKeys = tap
+        tap.syncWithPermission()
+        // The Accessibility permission can be granted or taken away while we run.
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak tap] _ in
+            MainActor.assumeIsolated { tap?.syncWithPermission() }
+        }
+    }
+
+    private func forwardSleepAndWake(model: MixerModel) {
+        let center = NSWorkspace.shared.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak model] _ in
+            MainActor.assumeIsolated { model?.send(.systemWillSleep) }
+        })
+        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak model] _ in
+            MainActor.assumeIsolated { model?.send(.systemDidWake) }
+        })
     }
 }

@@ -1,3 +1,6 @@
+// Development builds only: this starts audio capture from a command-line
+// flag, which a shipped app must never offer.
+#if DEBUG
 import CoreAudio
 import Foundation
 
@@ -47,3 +50,4 @@ public enum ClosedLoopCheck {
         return ClosedLoopResult(callbacks: stats.callbacks, measuredPeak: stats.input_peak, nanGuardHits: stats.nan_guard_hits)
     }
 }
+#endif

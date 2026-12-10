@@ -16,7 +16,8 @@ final class MixerModel {
     /// Called on every new snapshot, for things outside SwiftUI (the status item).
     @ObservationIgnored var onSnapshot: ((EngineSnapshot) -> Void)?
 
-    @ObservationIgnored private let commands: AsyncStream<EngineCommand>.Continuation
+    private typealias Request = (command: EngineCommand, completion: (@MainActor (EngineSnapshot) -> Void)?)
+    @ObservationIgnored private let commands: AsyncStream<Request>.Continuation
     @ObservationIgnored private var throttled: [String: EngineCommand] = [:]
     @ObservationIgnored private var lastThrottledSend: [String: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var flushTask: Task<Void, Never>?
@@ -25,10 +26,13 @@ final class MixerModel {
 
     init(engine: Engine) {
         // One consumer, so commands reach the engine in the order they were sent.
-        let (stream, continuation) = AsyncStream.makeStream(of: EngineCommand.self)
+        let (stream, continuation) = AsyncStream.makeStream(of: Request.self)
         commands = continuation
         Task {
-            for await command in stream { await engine.apply(command) }
+            for await request in stream {
+                await engine.apply(request.command)
+                if let completion = request.completion { completion(await engine.currentSnapshot()) }
+            }
         }
         Task { [weak self] in
             for await snapshot in engine.snapshots {
@@ -39,8 +43,10 @@ final class MixerModel {
         }
     }
 
-    func send(_ command: EngineCommand) {
-        commands.yield(command)
+    /// `completion` gets the state as it is once the command has been carried
+    /// out, whether or not anything changed.
+    func send(_ command: EngineCommand, completion: (@MainActor (EngineSnapshot) -> Void)? = nil) {
+        commands.yield((command, completion))
     }
 
     /// For a control that fires continuously (a slider being dragged): sends at

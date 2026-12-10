@@ -11,6 +11,9 @@ final class StatusItemController {
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
 
+    /// The gear menu's "Permissions…" was chosen.
+    var onShowPermissions: () -> Void = {}
+
     init(model: MixerModel) {
         self.model = model
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -60,9 +63,14 @@ final class StatusItemController {
     }
 
     private func makePanel() -> MixerPanel {
-        MixerPanel(rootView: MixerView(model: model) { [weak self] height in
-            self?.contentHeightChanged(height)
-        })
+        MixerPanel(rootView: MixerView(
+            model: model,
+            onHeightChange: { [weak self] height in self?.contentHeightChanged(height) },
+            onShowPermissions: { [weak self] in
+                self?.closePanel()
+                self?.onShowPermissions()
+            }
+        ))
     }
 
     private func contentHeightChanged(_ height: CGFloat) {

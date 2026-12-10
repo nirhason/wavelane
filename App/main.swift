@@ -4,6 +4,8 @@ import AudioEngine
 // Menu-bar-only app (LSUIElement). AppKit owns the status item and panel;
 // SwiftUI is hosted inside them.
 
+#if DEBUG
+/// Development builds only.
 /// `--closed-loop-check <tone-pid> <out.json>`: run the audio self-test
 /// without any UI, write the result as JSON, and exit.
 func runClosedLoopCheckIfAsked() {
@@ -25,6 +27,7 @@ func runClosedLoopCheckIfAsked() {
 }
 
 runClosedLoopCheckIfAsked()
+#endif
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

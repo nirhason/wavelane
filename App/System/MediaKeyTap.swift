@@ -1,0 +1,96 @@
+import AppKit
+import CoreGraphics
+
+/// Listens for the volume keys ahead of the system and, when we are the
+/// volume control, handles them instead of it.
+@MainActor
+final class MediaKeyTap {
+    private let shouldIntercept: () -> Bool
+    private let handle: (MediaKeyAction) -> Void
+    private var port: CFMachPort?
+    private var source: CFRunLoopSource?
+
+    init(shouldIntercept: @escaping () -> Bool, handle: @escaping (MediaKeyAction) -> Void) {
+        self.shouldIntercept = shouldIntercept
+        self.handle = handle
+    }
+
+    /// The tap exists and the system has it enabled.
+    var isActive: Bool {
+        guard let port else { return false }
+        return CGEvent.tapIsEnabled(tap: port)
+    }
+
+    /// False without the Accessibility permission.
+    @discardableResult
+    func start() -> Bool {
+        if port != nil { return true }
+        guard AccessibilityPermission.isGranted else { return false }
+        let mask = CGEventMask(1) << CGEventMask(MediaKeyDecoder.systemDefinedEventType)
+        guard let port = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: mask, callback: mediaKeyTapCallback,
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else { return false }
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+        self.port = port
+        self.source = source
+        return true
+    }
+
+    func stop() {
+        if let port { CGEvent.tapEnable(tap: port, enable: false) }
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let port { CFMachPortInvalidate(port) }
+        port = nil
+        source = nil
+    }
+
+    /// Follows the permission: starts the tap once access is granted and
+    /// removes it the moment access is taken away.
+    func syncWithPermission() {
+        if AccessibilityPermission.isGranted {
+            start()
+        } else if port != nil {
+            stop()
+        }
+    }
+
+    /// True means: swallow the event and handle it ourselves.
+    func verdict(for action: MediaKeyAction?, tapActive: Bool? = nil) -> Bool {
+        action != nil && (tapActive ?? isActive) && shouldIntercept()
+    }
+
+    /// True means the event was handled here and must not reach the system.
+    fileprivate func swallows(type: CGEventType, event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // The system switches a tap off if it ever responds slowly.
+            if let port { CGEvent.tapEnable(tap: port, enable: true) }
+            return false
+        }
+        guard type.rawValue == MediaKeyDecoder.systemDefinedEventType,
+              let nsEvent = NSEvent(cgEvent: event),
+              nsEvent.subtype.rawValue == MediaKeyDecoder.mediaKeySubtype else { return false }
+        let action = MediaKeyDecoder.decode(data1: nsEvent.data1, flags: event.flags)
+        guard verdict(for: action), let action else { return false }
+        handle(action)
+        return true
+    }
+}
+
+/// C entry point. The tap's run-loop source is on the main run loop, so this
+/// always runs on the main thread.
+private func mediaKeyTapCallback(
+    proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, userInfo: UnsafeMutableRawPointer?
+) -> Unmanaged<CGEvent>? {
+    guard let userInfo else { return Unmanaged.passUnretained(event) }
+    // Already on the main thread; nothing is handed to another one.
+    nonisolated(unsafe) let tapPointer = userInfo
+    nonisolated(unsafe) let tapEvent = event
+    let swallowed = MainActor.assumeIsolated {
+        Unmanaged<MediaKeyTap>.fromOpaque(tapPointer).takeUnretainedValue().swallows(type: type, event: tapEvent)
+    }
+    return swallowed ? nil : Unmanaged.passUnretained(event)
+}
