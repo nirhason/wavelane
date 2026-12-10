@@ -37,16 +37,27 @@ public enum WatchdogAction: Sendable, Equatable {
 ///   look exactly the same. A rebuild during real silence costs a short
 ///   dropout if sound resumes at that moment.
 ///
-/// The design's defaults: stall over 1 s → rebuild; silence over 2 s → one
-/// rebuild, then back off; three rebuilds in a minute → quarantine.
+/// **Chosen:** stall over 1 s → rebuild, and quarantine once that has
+/// already been tried three times in the last minute. Silence over 5 s →
+/// one rebuild, then leave it alone for a minute; silence never quarantines.
 ///
-/// The tests require only: a healthy session is left alone, a long stall and
-/// a long silence each trigger a rebuild, brief silence is left alone,
-/// silence right after a rebuild is left alone, and a stall after three
-/// rebuilds quarantines.
+/// The silence threshold is 5 s rather than the design's 2 s on purpose: the
+/// gap between two songs is 2–4 s, and a rebuild inside it would put its
+/// dropout (and a moment of un-attenuated audio) exactly where the next song
+/// starts. The price is that the rare "tap delivers zeros" bug costs 5 s of
+/// silence instead of 2 before it heals itself.
 public enum WatchdogPolicy {
+    public static let stallSeconds = 1.0
+    public static let silenceSeconds = 5.0
+    public static let rebuildLimit = 3
+
     public static func action(for observation: WatchdogObservation) -> WatchdogAction {
-        // TODO(owner): replace this placeholder with the chosen thresholds.
-        .none
+        if observation.secondsSinceCallbacksAdvanced > stallSeconds {
+            return observation.rebuildsInLastMinute >= rebuildLimit ? .quarantine : .rebuild
+        }
+        if observation.secondsSilentWhileAudioExpected > silenceSeconds, observation.rebuildsInLastMinute == 0 {
+            return .rebuild
+        }
+        return .none
     }
 }

@@ -16,19 +16,31 @@ import Foundation
 ///   Needs two decisions: how quiet the floor is, and where the curve snaps
 ///   to true silence (−50 dB is quiet but not silent).
 ///
-/// Whatever the shape, the tests require: gain(0) == 0, gain(1) == 1, input
-/// outside 0...1 is clamped, the curve never decreases, and `slider(forGain:)`
-/// is its inverse.
+/// **Chosen: dB-linear over 40 dB.** With the keyboard's 16 steps, every
+/// press is 2.5 dB, the same audible step from top to bottom; halfway is
+/// −20 dB, close to how the system's own volume feels. A wider range (50 or
+/// 60 dB) would spend the bottom of the slider on levels too quiet to hear
+/// on small speakers. Below the lowest key press (1/16) the curve runs
+/// straight down, so the very bottom is true silence.
 public enum VolumeTaper {
+    static let rangeDecibels: Float = 40
+    /// Below this position the curve is a straight line to silence.
+    static let knee: Float = 1.0 / 16
+    static let kneeGain: Float = decibelCurve(knee)
+
+    private static func decibelCurve(_ position: Float) -> Float {
+        pow(10, (position - 1) * rangeDecibels / 20)
+    }
+
     /// Slider position 0...1 → linear gain 0...1.
     public static func gain(forSlider position: Float) -> Float {
-        // TODO(owner): replace this placeholder with the chosen curve.
-        position
+        let x = min(1, max(0, position))            // also turns NaN into 0
+        return x >= knee ? decibelCurve(x) : x / knee * kneeGain
     }
 
     /// Linear gain 0...1 → slider position 0...1. The inverse of `gain(forSlider:)`.
     public static func slider(forGain gain: Float) -> Float {
-        // TODO(owner): the inverse of the curve above.
-        gain
+        let g = min(1, max(0, gain))
+        return g >= kneeGain ? 1 + 20 * log10(g) / rangeDecibels : g / kneeGain * knee
     }
 }

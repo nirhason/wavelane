@@ -157,15 +157,19 @@ never a Swift closure.
    sweep at launch.
 7. Conferencing apps and DAWs are excluded by default.
 
-## Decisions left to the owner (written by hand during implementation)
+## Decisions left to the owner
+
+Each is one small file. The owner decides; where a decision needs audio
+engineering judgement the owner may hand it back, and the choice and its
+reason are recorded here.
 
 | File | Decision |
 |---|---|
-| `Policy/VolumeTaper.swift` | Slider curve and where true mute begins |
+| `Policy/VolumeTaper.swift` | Slider curve and where true mute begins. **Decided 2026-12-10 (handed back by the owner): dB-linear over 40 dB.** Each of the 16 key presses is 2.5 dB, halfway is −20 dB, and below the lowest press the curve runs straight to silence. |
 | `Policy/BoostMapping.swift` | 100–400% mapping: loudness versus limiter pumping |
 | `Policy/DevicePriorityPolicy.swift` | Behaviour when a device connects |
 | `Policy/ExclusionPolicy.swift` | Whether conferencing apps are exempt from software device volume |
-| `Policy/WatchdogPolicy.swift` | Recovery speed versus glitches during real silence |
+| `Policy/WatchdogPolicy.swift` | Recovery speed versus glitches during real silence. **Decided 2026-12-10 (handed back by the owner):** stall over 1 s → rebuild, quarantine after three rebuilds in a minute; silence over 5 s (not the 2 s of rule 5) → one rebuild, then none for a minute, never a quarantine. 5 s keeps the gap between two songs from triggering a rebuild right where the next one starts. |
 
 ## Milestones
 
