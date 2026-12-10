@@ -15,6 +15,9 @@ extern "C" {
 #define SC_REALTIME
 #endif
 
+// Pointers are non-null unless marked otherwise.
+#pragma clang assume_nonnull begin
+
 /// Bumped whenever the ABI below changes incompatibly.
 uint32_t sc_core_abi_version(void);
 
@@ -52,7 +55,7 @@ typedef struct sc_strip_stats {
 } sc_strip_stats;
 
 /// Not realtime. A new strip has gain 1.0.
-sc_strip *sc_strip_create(double sample_rate);
+sc_strip *_Nullable sc_strip_create(double sample_rate);
 
 /// Not realtime. Call only after the IOProc using this strip has been stopped
 /// and destroyed.
@@ -61,12 +64,18 @@ void sc_strip_destroy(sc_strip *strip);
 /// Any thread. Takes effect on the next IO cycle, with a 10 ms ramp.
 void sc_strip_set_gain(sc_strip *strip, float gain);
 
+/// Not realtime. Call only while no IOProc is running on this strip. Sets the
+/// gain at once, with no ramp: reset to 0 before starting IO and the first
+/// audible cycle fades in from silence.
+void sc_strip_reset_gain(sc_strip *strip, float gain);
+
 /// Any non-realtime thread; lock-free. Peaks reset on read.
 void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out);
 
 /// Realtime-safe. Interleaved buffers. Output channel c takes input channel
 /// c % in_channels; a NULL input or zero input channels writes silence.
-void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
+void sc_strip_process(sc_strip *strip, const float *_Nullable in,
+                      uint32_t in_channels,
                       float *out, uint32_t out_channels,
                       uint32_t frames) SC_REALTIME;
 
@@ -78,7 +87,9 @@ OSStatus sc_strip_ioproc(AudioObjectID device, const AudioTimeStamp *now,
                          const AudioTimeStamp *input_time,
                          AudioBufferList *output,
                          const AudioTimeStamp *output_time,
-                         void *strip) SC_REALTIME;
+                         void *_Nullable strip) SC_REALTIME;
+
+#pragma clang assume_nonnull end
 
 #ifdef __cplusplus
 }

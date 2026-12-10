@@ -48,6 +48,11 @@ void sc_strip_set_gain(sc_strip *strip, float gain) {
     strip->target_gain.store(gain, std::memory_order_relaxed);
 }
 
+void sc_strip_reset_gain(sc_strip *strip, float gain) {
+    sc_gain_ramp_init(&strip->ramp, gain);
+    strip->target_gain.store(gain, std::memory_order_relaxed);
+}
+
 void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out) {
     out->callbacks = strip->callbacks.load(std::memory_order_relaxed);
     out->frames = strip->frames.load(std::memory_order_relaxed);

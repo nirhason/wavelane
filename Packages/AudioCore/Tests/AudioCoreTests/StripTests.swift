@@ -31,6 +31,22 @@ import Testing
         #expect(maxStep <= 1.0 / 480.0 + 1e-6)
     }
 
+    @Test func resetGainSnapsSoThatTheFirstCycleFadesInFromSilence() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        sc_strip_reset_gain(strip, 0)
+        let input = [Float](repeating: 1.0, count: 960)
+        var output = [Float](repeating: 9, count: 960)
+
+        sc_strip_process(strip, input, 1, &output, 1, 256)
+        #expect(output[..<256].allSatisfy { $0 == 0 })
+
+        sc_strip_set_gain(strip, 0.5)
+        sc_strip_process(strip, input, 1, &output, 1, 960)
+        #expect(output[0] > 0 && output[0] < 0.01)
+        #expect(output[959] == 0.5)
+    }
+
     @Test func monoInputFeedsEveryOutputChannel() {
         let strip = makeStrip()
         defer { sc_strip_destroy(strip) }
