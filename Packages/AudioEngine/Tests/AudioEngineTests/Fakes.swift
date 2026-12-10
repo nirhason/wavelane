@@ -76,3 +76,107 @@ final class FakeSessionBuilder: SessionBuilding, @unchecked Sendable {
 func deviceVolumeSpec(_ uid: DeviceUID = "dell", rate: Double = 48_000, gain: Float = 0.5) -> SessionSpec {
     SessionSpec(kind: .deviceVolume, deviceUID: uid, sampleRate: rate, gain: gain)
 }
+
+/// A HAL the test scripts. Three devices: built-in speakers with hardware
+/// volume, a DisplayPort monitor without, and a USB microphone.
+final class FakeHAL: HALClient, @unchecked Sendable {
+    static let builtIn = DeviceInfo(
+        uid: "builtin", name: "Speakers", transport: .builtIn, outputChannels: 2, inputChannels: 0,
+        sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true
+    )
+    static let dell = DeviceInfo(
+        uid: "dell", name: "DELL", transport: .displayPort, outputChannels: 2, inputChannels: 0,
+        sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true
+    )
+    static let mic = DeviceInfo(
+        uid: "mic", name: "Mic", transport: .usb, outputChannels: 0, inputChannels: 1,
+        sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: true, isAlive: true
+    )
+
+    struct LevelCall: Equatable { let level: Float; let uid: DeviceUID; let scope: VolumeScope }
+    struct MuteCall: Equatable { let muted: Bool; let uid: DeviceUID; let scope: VolumeScope }
+
+    private let lock = NSLock()
+    private var devices = [builtIn, dell, mic]
+    private var defaultOutput: DeviceUID?
+    private var defaultInput: DeviceUID? = "mic"
+    private var levels: [String: Float] = [:]
+    private var mutes: [String: Bool] = [:]
+    private var otherAudio = false
+    private var snapshots = 0
+    private var levelLog: [LevelCall] = []
+    private var muteLog: [MuteCall] = []
+    private var continuation: AsyncStream<HALEvent>.Continuation?
+
+    init(defaultOutput: DeviceUID? = "builtin") {
+        self.defaultOutput = defaultOutput
+    }
+
+    var snapshotCount: Int { lock.withLock { snapshots } }
+    var levelCalls: [LevelCall] { lock.withLock { levelLog } }
+    var muteCalls: [MuteCall] { lock.withLock { muteLog } }
+    var currentDefaultOutput: DeviceUID? { lock.withLock { defaultOutput } }
+
+    /// Something outside the app changed the default output.
+    func simulateDefaultOutput(_ uid: DeviceUID?) { lock.withLock { defaultOutput = uid } }
+    func simulateOtherAudio(_ running: Bool) { lock.withLock { otherAudio = running } }
+    func send(_ event: HALEvent) { lock.withLock { continuation }?.yield(event) }
+
+    func snapshot() throws -> HALSnapshot {
+        lock.withLock {
+            snapshots += 1
+            var result = HALSnapshot(devices: devices, defaultOutput: defaultOutput, defaultInput: defaultInput, systemOutput: "builtin")
+            if let device = result.device(defaultOutput), device.hasHardwareOutputVolume {
+                result.hardwareOutputLevel = levels["output:\(device.uid)"] ?? 0.5
+                result.hardwareOutputMuted = mutes["output:\(device.uid)"] ?? false
+            }
+            if let device = result.device(defaultInput), device.hasHardwareInputVolume {
+                result.hardwareInputLevel = levels["input:\(device.uid)"] ?? 0.5
+                result.hardwareInputMuted = mutes["input:\(device.uid)"] ?? false
+            }
+            result.otherProcessesRunningOutput = otherAudio
+            return result
+        }
+    }
+
+    func setDefaultDevice(_ uid: DeviceUID, role: DeviceRole) throws {
+        try lock.withLock {
+            guard devices.contains(where: { $0.uid == uid }) else { throw HALError(operation: "unknown device", status: -1) }
+            switch role {
+            case .output: defaultOutput = uid
+            case .input: defaultInput = uid
+            case .systemOutput: break
+            }
+        }
+    }
+
+    func setHardwareLevel(_ level: Float, deviceUID: DeviceUID, scope: VolumeScope) throws {
+        lock.withLock {
+            levelLog.append(LevelCall(level: level, uid: deviceUID, scope: scope))
+            levels["\(scope == .output ? "output" : "input"):\(deviceUID)"] = level
+        }
+    }
+
+    func setHardwareMuted(_ muted: Bool, deviceUID: DeviceUID, scope: VolumeScope) throws {
+        lock.withLock {
+            muteLog.append(MuteCall(muted: muted, uid: deviceUID, scope: scope))
+            mutes["\(scope == .output ? "output" : "input"):\(deviceUID)"] = muted
+        }
+    }
+
+    func events() -> AsyncStream<HALEvent> {
+        let (stream, continuation) = AsyncStream.makeStream(of: HALEvent.self)
+        lock.withLock { self.continuation = continuation }
+        return stream
+    }
+}
+
+/// Polls until `condition` holds or the timeout passes.
+func eventually(timeout: Duration = .seconds(2), _ condition: @Sendable () async -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while ContinuousClock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return await condition()
+}

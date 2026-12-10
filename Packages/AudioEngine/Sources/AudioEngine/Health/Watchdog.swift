@@ -28,16 +28,25 @@ actor Watchdog {
         self.policy = policy
     }
 
-    func tick() async {
+    /// Returns what each running session reported, so the caller does not
+    /// have to read health a second time (peaks reset on every read).
+    @discardableResult
+    func tick() async -> [String: SessionHealth] {
+        let sessions = await reconciler.running
+        guard !sessions.isEmpty else {
+            tracks.removeAll()
+            return [:]
+        }
         let moment = now()
         let audioExpected = otherAudioRunning()
-        let sessions = await reconciler.running
         let identities = Set(sessions.map(\.spec.identity))
         tracks = tracks.filter { identities.contains($0.key) }
+        var observed: [String: SessionHealth] = [:]
 
         for session in sessions {
             let identity = session.spec.identity
             let health = session.health()
+            observed[identity] = health
             var track = tracks[identity] ?? Track(callbacks: health.callbacks, lastAdvance: moment, lastSound: moment)
             // With tap auto-start, IO idles until something plays: no callbacks
             // while nothing plays is healthy, not a stall.
@@ -67,6 +76,7 @@ actor Watchdog {
                 await reconciler.quarantine(identity: identity, reason: "The audio session stopped responding repeatedly.")
             }
         }
+        return observed
     }
 }
 
