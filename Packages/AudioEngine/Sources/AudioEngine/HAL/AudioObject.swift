@@ -62,7 +62,8 @@ enum AudioObject {
         defer { buffer.deallocate() }
         status = AudioObjectGetPropertyData(object, &address, 0, nil, &size, buffer)
         guard status == noErr else { throw HALError(operation: "get \(address.mSelector)", status: status) }
-        return Array(UnsafeBufferPointer(start: buffer, count: Int(size) / MemoryLayout<T>.stride))
+        // Never read past what was allocated, whatever size the driver reports back.
+        return Array(UnsafeBufferPointer(start: buffer, count: min(Int(size) / MemoryLayout<T>.stride, capacity)))
     }
 
     static func getString(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress) throws -> String {
@@ -88,13 +89,27 @@ enum AudioObject {
         var address = Self.address(kAudioDevicePropertyStreamConfiguration, scope: scope)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr, size > 0 else { return 0 }
+        let capacity = Int(size)
         let raw = UnsafeMutableRawPointer.allocate(
-            byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment
+            byteCount: capacity, alignment: MemoryLayout<AudioBufferList>.alignment
         )
         defer { raw.deallocate() }
         guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, raw) == noErr else { return 0 }
-        let list = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
-        return list.reduce(0) { $0 + Int($1.mNumberChannels) }
+        return channelCount(bufferListBytes: UnsafeRawBufferPointer(start: raw, count: min(Int(size), capacity)))
+    }
+
+    /// Sums `mNumberChannels` over an `AudioBufferList` held in `bytes`. A list
+    /// that claims more buffers than the bytes hold counts as zero channels:
+    /// the contents come from a device driver and are not trusted.
+    static func channelCount(bufferListBytes bytes: UnsafeRawBufferPointer) -> Int {
+        guard let header = MemoryLayout<AudioBufferList>.offset(of: \.mBuffers),
+              bytes.count >= header else { return 0 }
+        let buffers = Int(bytes.loadUnaligned(fromByteOffset: 0, as: UInt32.self))
+        let stride = MemoryLayout<AudioBuffer>.stride
+        guard buffers <= (bytes.count - header) / stride else { return 0 }
+        return (0..<buffers).reduce(0) { total, index in
+            total + Int(bytes.loadUnaligned(fromByteOffset: header + index * stride, as: UInt32.self))
+        }
     }
 
     static func device(forUID uid: DeviceUID) -> AudioObjectID? {
