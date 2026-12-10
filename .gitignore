@@ -22,3 +22,6 @@ dist/
 
 # Per-developer signing settings
 Config/Local.xcconfig
+
+# Plan-execution scratch
+.superpowers/

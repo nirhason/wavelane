@@ -1,8 +1,8 @@
 # Design: combined per-app mixer and virtual-device router for macOS
 
-Status: approved 2026-12-10. Working codename: **SoundControl** (the product
-name is still open; "Sound Control" is an existing product by Static Z, so a
-different name must be chosen before M1).
+Status: approved 2026-12-10. Product name: **Wavelane** (chosen 2026-12-10; a
+web search found no existing product of that name, which is not a trademark
+clearance). The repository folder keeps its original name, SoundControl.
 
 ## Intent
 

@@ -1,9 +1,8 @@
 // Single source of truth for product identity.
-// The name is a working codename; change it here (and only here) once the
-// real product name is chosen. It feeds bundle IDs, device UIDs and the
-// text of the system permission prompts.
-SC_PRODUCT_NAME = SoundControl
-SC_BUNDLE_ID_PREFIX = dev.soundcontrol
+// Change the name here and only here. It feeds bundle IDs, device UIDs and
+// the text of the system permission prompts.
+SC_PRODUCT_NAME = Wavelane
+SC_BUNDLE_ID_PREFIX = dev.wavelane
 
 MACOSX_DEPLOYMENT_TARGET = 26.0
 ARCHS = arm64
