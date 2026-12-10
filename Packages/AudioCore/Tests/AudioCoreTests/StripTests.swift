@@ -1,0 +1,114 @@
+import AudioCore
+import CoreAudio
+import Testing
+
+@Suite struct StripTests {
+    private func makeStrip(sampleRate: Double = 48_000) -> OpaquePointer {
+        sc_strip_create(sampleRate)!
+    }
+
+    @Test func unityIsBitExact() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let input: [Float] = [0.25, -0.5, 0.75, -1.0, 0.125, 0.0]
+        var output = [Float](repeating: 9, count: 6)
+        sc_strip_process(strip, input, 2, &output, 2, 3)
+        #expect(output == input)
+    }
+
+    @Test func gainChangeRampsOverTenMs() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        sc_strip_set_gain(strip, 0)
+        let input = [Float](repeating: 1.0, count: 1024)
+        var output = [Float](repeating: 9, count: 1024)
+        sc_strip_process(strip, input, 1, &output, 1, 1024)
+
+        #expect(output[0] > 0.99)
+        #expect(output[479] == 0)
+        #expect(output[480...].allSatisfy { $0 == 0 })
+        let maxStep = zip(output, output.dropFirst()).map { abs($0 - $1) }.max() ?? 1
+        #expect(maxStep <= 1.0 / 480.0 + 1e-6)
+    }
+
+    @Test func monoInputFeedsEveryOutputChannel() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let input: [Float] = [0.1, 0.2, 0.3]
+        var output = [Float](repeating: 9, count: 6)
+        sc_strip_process(strip, input, 1, &output, 2, 3)
+        #expect(output == [0.1, 0.1, 0.2, 0.2, 0.3, 0.3])
+    }
+
+    @Test func nullInputWritesSilence() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        var output = [Float](repeating: 9, count: 8)
+        sc_strip_process(strip, nil, 0, &output, 2, 4)
+        #expect(output.allSatisfy { $0 == 0 })
+    }
+
+    @Test func nanAndInfBecomeZeroAndAreCounted() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let input: [Float] = [.nan, .infinity, 0.5, -0.5]
+        var output = [Float](repeating: 9, count: 4)
+        sc_strip_process(strip, input, 1, &output, 1, 4)
+        #expect(output == [0, 0, 0.5, -0.5])
+
+        var stats = sc_strip_stats()
+        sc_strip_read_stats(strip, &stats)
+        #expect(stats.nan_guard_hits == 2)
+    }
+
+    @Test func statsCountCallbacksAndResetPeaks() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let input: [Float] = [0.25, -0.75, 0.5, 0.0]
+        var output = [Float](repeating: 0, count: 4)
+        sc_strip_process(strip, input, 1, &output, 1, 4)
+        sc_strip_process(strip, input, 1, &output, 1, 4)
+
+        var stats = sc_strip_stats()
+        sc_strip_read_stats(strip, &stats)
+        #expect(stats.callbacks == 2)
+        #expect(stats.frames == 8)
+        #expect(stats.input_peak == 0.75)
+        #expect(stats.output_peak == 0.75)
+
+        sc_strip_read_stats(strip, &stats)
+        #expect(stats.input_peak == 0)
+        #expect(stats.callbacks == 2)
+    }
+
+    @Test func ioProcRendersFirstBufferAndSilencesTheRest() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+
+        var inSamples: [Float] = [0.1, -0.1, 0.2, -0.2]          // 2 frames, stereo interleaved
+        var outSamples = [Float](repeating: 9, count: 4)
+        var extraSamples = [Float](repeating: 9, count: 4)
+        let byteSize = UInt32(4 * MemoryLayout<Float>.size)
+
+        inSamples.withUnsafeMutableBytes { inBytes in
+            outSamples.withUnsafeMutableBytes { outBytes in
+                extraSamples.withUnsafeMutableBytes { extraBytes in
+                    let input = AudioBufferList.allocate(maximumBuffers: 1)
+                    let output = AudioBufferList.allocate(maximumBuffers: 2)
+                    defer { free(input.unsafeMutablePointer); free(output.unsafeMutablePointer) }
+                    input[0] = AudioBuffer(mNumberChannels: 2, mDataByteSize: byteSize, mData: inBytes.baseAddress)
+                    output[0] = AudioBuffer(mNumberChannels: 2, mDataByteSize: byteSize, mData: outBytes.baseAddress)
+                    output[1] = AudioBuffer(mNumberChannels: 2, mDataByteSize: byteSize, mData: extraBytes.baseAddress)
+                    var time = AudioTimeStamp()
+                    let status = sc_strip_ioproc(
+                        0, &time, input.unsafePointer, &time, output.unsafeMutablePointer, &time,
+                        UnsafeMutableRawPointer(strip)
+                    )
+                    #expect(status == 0)
+                }
+            }
+        }
+        #expect(outSamples == [0.1, -0.1, 0.2, -0.2])
+        #expect(extraSamples.allSatisfy { $0 == 0 })
+    }
+}

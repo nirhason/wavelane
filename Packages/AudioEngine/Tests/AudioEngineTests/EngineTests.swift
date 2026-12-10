@@ -3,6 +3,6 @@ import Testing
 
 @Suite struct EngineTests {
     @Test func linksAgainstRealtimeCore() {
-        #expect(Engine().coreABIVersion == 1)
+        #expect(Engine().coreABIVersion == 2)
     }
 }

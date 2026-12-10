@@ -6,6 +6,7 @@
 //   --scenario liveedit --pid P --pid2 Q     add a process to a running tap
 //   --scenario bundle   --bundle ID          tap addressed by bundle ID
 //   --scenario devicetap                     tap the default output device's stream
+//   --scenario devicestrip|globalstrip       mute-and-re-render everything on the output
 //   --scenario driver                        exercise the installed spike HAL plug-in
 //   --scenario glass                         Liquid Glass inside borderless panels
 // Common: --seconds N  --gain G  --out /path/result.json
@@ -100,6 +101,20 @@ func runTapScenario() {
             let description = CATapDescription(excludingProcesses: [], deviceUID: outputUID, stream: 0)
             description.muteBehavior = .unmuted
             let session = try TapSession(label: "devicetap", description: description, outputUID: outputUID, renderGain: 0)
+            try session.start()
+            Thread.sleep(forTimeInterval: seconds)
+            session.stop()
+            finish(["sessions": [session.report()]])
+
+        case "devicestrip", "globalstrip":
+            // The M1 device-volume session: tap everything on the output except
+            // ourselves, mute it at the tap, and re-render it with a gain.
+            let own = try processObject(forPID: getpid())
+            let description = scenario == "devicestrip"
+                ? CATapDescription(excludingProcesses: [own], deviceUID: outputUID, stream: 0)
+                : CATapDescription(stereoGlobalTapButExcludeProcesses: [own])
+            description.muteBehavior = .mutedWhenTapped
+            let session = try TapSession(label: scenario, description: description, outputUID: outputUID, renderGain: gain)
             try session.start()
             Thread.sleep(forTimeInterval: seconds)
             session.stop()
