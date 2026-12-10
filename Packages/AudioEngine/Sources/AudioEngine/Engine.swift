@@ -253,12 +253,18 @@ public actor Engine {
             self.pendingEvents.removeAll()
             guard !events.isEmpty else { return }
             let restarted = events.contains(.serviceRestarted)
-            let kinds = [HALEvent.serviceRestarted, .topologyChanged, .levelsChanged].filter(events.contains)
-            Log.engine.info("audio system changed: \(String(describing: kinds), privacy: .public)")
             // After a restart every Core Audio object we held is gone, and
             // the IDs we hold may already name something else.
             if restarted { await self.reconciler.abandonAll() }
             self.refreshHAL()
+            // A volume slider being dragged sends several events a second;
+            // only changes to what exists are worth a line in the log.
+            if restarted {
+                Log.engine.error("the audio service restarted")
+            } else if events.contains(.topologyChanged) {
+                let output = self.halState.defaultOutput ?? "none"
+                Log.engine.info("devices changed: \(self.halState.devices.count) devices, system output \(output, privacy: .public)")
+            }
             if restarted || events.contains(.topologyChanged) { await self.replan() }
             await self.publish()
         }
