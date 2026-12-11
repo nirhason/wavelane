@@ -92,6 +92,26 @@ targets:
     dependencies:
       - sdk: CoreAudio.framework
       - sdk: CoreFoundation.framework
+  DesignGallery:
+    # The design round's gallery: sample data only, no audio code and no
+    # dependency on the engine. See docs/design.md, "Design".
+    type: application
+    platform: macOS
+    sources:
+      - path: DesignGallery
+        excludes: ["Info.plist"]
+    info:
+      path: DesignGallery/Info.plist
+      properties:
+        CFBundleDisplayName: Wavelane Design Gallery
+        NSPrincipalClass: NSApplication
+        CFBundleURLTypes:
+          - CFBundleURLName: $(SC_BUNDLE_ID_PREFIX).designgallery
+            CFBundleURLSchemes: [wavelane-gallery]
+    settings:
+      base:
+        PRODUCT_NAME: WavelaneDesignGallery
+        PRODUCT_BUNDLE_IDENTIFIER: $(SC_BUNDLE_ID_PREFIX).designgallery
 schemes:
   SpikeDriver:
     build:
@@ -101,6 +121,12 @@ schemes:
     build:
       targets:
         SpikeLab: all
+  DesignGallery:
+    build:
+      targets:
+        DesignGallery: all
+    run:
+      config: Debug
   App:
     build:
       targets:
