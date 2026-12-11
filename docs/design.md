@@ -13,8 +13,8 @@ One native macOS app that does two jobs:
    device control, including volume keys for outputs with no hardware volume
    (HDMI, DisplayPort).
 2. **Routing**: virtual audio devices that other apps see as a microphone or
-   speaker, fed by a mix of app audio and physical inputs through a
-   cable-style editor (sources → output channels → monitors).
+   speaker, fed by a mix of app audio and physical inputs (sources → output
+   channels → monitors), edited as a list, a matrix or cables.
 
 Why: the owner's licensed mixer no longer runs on macOS 27, and no single
 free tool combines both jobs with a current design.
@@ -181,8 +181,8 @@ reason are recorded here.
 | M2 | Per-app strips: volume, mute, meters, boost, grouping, exclusions | Limiter and grouping tests, 8 apps at once |
 | M3 | Redirect, device priorities, per-device settings, profiles, login item, Safe Mode | Planner tests, 12 h soak |
 | M4 | 10-band EQ, balance, smart boost, system EQ, headphone correction import | Biquad response and null tests |
-| M5 | Driver, pkg installer, first stereo virtual device | Bit-exact pass-thru, survives reboot, usable as a mic |
-| M6 | Wire editor, 2–64 channels, physical inputs, monitors | Matrix tests, 2 h drift soak |
+| M5 | Driver, pkg installer, first stereo virtual device, routing window with the list editor | Bit-exact pass-thru, survives reboot, usable as a mic |
+| M6 | Matrix and cable editors, 2–64 channels, physical inputs, monitors | Matrix tests, 2 h drift soak |
 | M7 | AUv3 hosting, Shortcuts, hotkeys, updater, notarised 1.0 | Clean-machine install and uninstall |
 
 Manual matrix, run at the end of every milestone: device hot-plug,
@@ -269,13 +269,33 @@ complete with HUD, icon and symbol. To keep that door open, the real panel's
 views hold no logic of their own: they read one model and send commands, so a
 second look is a second set of views over the same model.
 
-**Not designed yet: the routing window.** The round covered the menu-bar
-panel, the HUD, the icon and the symbol. The virtual devices and the cable
-editor of M5 and M6 live in a window of their own, opened from the panel, and
-that window still needs its own design before M5. It follows the rules above
-(glass for the window's toolbar and sidebar, plain content under it). In the
-panel itself, routing shows only as virtual devices appearing in the device
-menus and in each app's output menu.
+**The routing window.** Designed on 2026-12-11 in the same gallery
+(`DesignGallery/Routing/`), in the Clear design, and opened from a
+"Routing…" button in the panel's footer. It is where virtual devices are
+made, fed and listened to:
+
+- A glass sidebar lists the virtual devices, each with its channel count, a
+  small meter and whether it is on. "New Device" is at its foot. This sidebar
+  is the window's only glass; everything else is drawn plainly on the window.
+- The detail area starts with the device's name (editable in place), its
+  channel count, an on/off switch and "Let other apps play into it"
+  (pass-thru). Then its sources, then "Listen through": the monitors, each a
+  device menu, a mute button and a slider, as rows of the panel are.
+- Sources can be edited three ways, chosen by the owner on 2026-12-11; all
+  three show the same connections and can be switched at any time:
+  **List**, the default: one row per source with a slider and a menu saying
+  in words where it goes ("Channels 1–2"). **Matrix**: source channels down,
+  device channels across, a filled square for each connection. **Cables**:
+  source cards on the left with a port per channel, the device's channels on
+  the right, a cable per connection; a click on a port and then on a port of
+  the other side connects or disconnects the two.
+- Sliders, meters, type and colour are the panel's own. Cables and filled
+  squares are in the accent colour; a muted source's are grey.
+- In the panel, a virtual device appears in the device menus and in each
+  app's output menu like any other device, marked with the waveform symbol.
+
+The list editor is the least to build and enough to feed a stereo device, so
+it comes with M5; the matrix and the cables follow in M6.
 
 ## Known risks
 
