@@ -87,6 +87,22 @@ struct ClearPanel: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
+                // The way into the routing window: virtual devices and
+                // what feeds them.
+                Button(action: mixer.openRouting) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                            .font(.system(size: 10, weight: .medium))
+                        Text("Routing…")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .frame(height: 22)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help("Virtual devices and what feeds them")
                 GearMenu(mixer: mixer) {
                     Image(systemName: "gearshape.fill")
                         .font(.system(size: 13))
@@ -285,7 +301,8 @@ private struct ClearNotice: View {
 
 /// A thin track with a round white thumb. The meter is a hairline just under
 /// the track; the value appears above the thumb only while it is in use.
-private struct ClearSlider: View {
+/// Also used by the routing window, which follows this direction.
+struct ClearSlider: View {
     let label: String
     let valueText: String
     @Binding var position: Double

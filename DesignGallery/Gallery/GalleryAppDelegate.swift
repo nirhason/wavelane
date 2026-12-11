@@ -10,6 +10,8 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
     private let meters = SampleMeters()
     private var window: NSWindow?
     private var iconWindow: NSWindow?
+    private var routingWindow: NSWindow?
+    private lazy var routing = SampleRouting(mixer: mixer, meters: meters)
     private var menuBarPreview: MenuBarPreview?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -32,8 +34,10 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
         window.contentMinSize = NSSize(width: 1100, height: 720)
         window.contentView = NSHostingView(rootView: GalleryView(
             state: state, mixer: mixer, meters: meters,
-            onShowFullIcon: { [weak self] in self?.showFullIcon() }
+            onShowFullIcon: { [weak self] in self?.showFullIcon() },
+            onShowRouting: { [weak self] in self?.showRouting() }
         ))
+        mixer.openRouting = { [weak self] in self?.showRouting() }
         window.center()
         window.makeKeyAndOrderFront(nil)
         self.window = window
@@ -54,6 +58,11 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
         guard automation else { return }
         for url in urls where url.scheme == "wavelane-gallery" {
             state.apply(url, mixer: mixer)
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+            if value("routing") == "1" { showRouting() }
+            if let editor = value("editor").flatMap(RoutingEditor.init(rawValue:)) { routing.editor = editor }
+            if let id = value("vdevice"), routing.devices.contains(where: { $0.id == id }) { routing.selectedID = id }
             if let frame = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "frame" })?.value {
                 place(frame.split(separator: ",").compactMap { Double($0) })
@@ -61,9 +70,10 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
             if let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "snapshot" })?.value {
                 // After the switches above have been drawn.
+                let ofRouting = value("of") == "routing"
                 Task {
                     try? await Task.sleep(for: .milliseconds(600))
-                    snapshot(named: name)
+                    snapshot(named: name, of: ofRouting ? routingWindow : window)
                 }
             }
         }
@@ -84,7 +94,7 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
     /// Writes the window's own drawing to the temporary folder as a PNG, for
     /// checking layout. It cannot see what is behind the window, so glass
     /// comes out empty; a real screenshot is the only way to judge that.
-    private func snapshot(named name: String) {
+    private func snapshot(named name: String, of window: NSWindow?) {
         let safe = String(name.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }.prefix(40))
         guard !safe.isEmpty, let view = window?.contentView,
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
@@ -93,6 +103,30 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? bitmap.representation(using: .png, properties: [:])?
             .write(to: folder.appendingPathComponent("\(safe).png"))
+    }
+
+    // MARK: Routing window
+
+    /// The routing window in the chosen design, as a real window.
+    @objc private func showRouting() {
+        if let routingWindow {
+            routingWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 660),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false
+        )
+        window.title = "Routing"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 900, height: 600)
+        window.contentView = NSHostingView(rootView: RoutingWindowHost(state: state, routing: routing))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        routingWindow = window
     }
 
     // MARK: Full-size icon
@@ -140,6 +174,11 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
         directionItem.submenu = directionMenu
         main.addItem(directionItem)
 
+        directionMenu.addItem(.separator())
+        let routingItem = NSMenuItem(title: "Routing Window", action: #selector(showRouting), keyEquivalent: "r")
+        routingItem.target = self
+        directionMenu.addItem(routingItem)
+
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
@@ -151,5 +190,17 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func chooseDirection(_ sender: NSMenuItem) {
         if let direction = Direction(rawValue: sender.tag) { state.direction = direction }
+    }
+}
+
+/// The routing window's content, following the gallery's accessibility switches.
+private struct RoutingWindowHost: View {
+    let state: GalleryState
+    let routing: SampleRouting
+
+    var body: some View {
+        RoutingWindowView(routing: routing)
+            .environment(\.simulateReduceMotion, state.reduceMotion)
+            .environment(\.simulateReduceTransparency, state.reduceTransparency)
     }
 }

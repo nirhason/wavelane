@@ -8,6 +8,7 @@ struct GalleryView: View {
     let mixer: SampleMixer
     let meters: SampleMeters
     var onShowFullIcon: () -> Void = {}
+    var onShowRouting: () -> Void = {}
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -20,6 +21,14 @@ struct GalleryView: View {
                     DirectionPanel(direction: state.direction, mixer: mixer, meters: meters)
                         .frame(maxWidth: .infinity, alignment: .top)
                     VStack(spacing: 18) {
+                        Button(action: onShowRouting) {
+                            Label("חלון החיבורים (התקנים וירטואליים)", systemImage: "point.3.connected.trianglepath.dotted")
+                                .font(.system(size: 12, weight: .medium))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 22)
+                        }
+                        .buttonStyle(.glass)
+                        .help("פותח את חלון החיבורים בעיצוב Clear. ‎⌘R")
                         HUDStage(direction: state.direction, mixer: mixer)
                         Showcase(direction: state.direction, mixer: mixer, onShowFullIcon: onShowFullIcon)
                     }
@@ -156,7 +165,7 @@ private struct HUDStage: View {
         VStack(spacing: 14) {
             StageLabel(text: "חלונית מקשי עוצמת הקול")
             DirectionHUD(direction: direction, mixer: mixer)
-                .frame(height: 132)
+                .frame(height: 128)
             HStack(spacing: 8) {
                 keyButton("speaker.minus.fill", "Volume down") { mixer.pressVolumeKey(up: false) }
                 keyButton("speaker.slash.fill", "Mute") { mixer.pressMuteKey() }

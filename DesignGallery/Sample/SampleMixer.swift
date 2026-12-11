@@ -90,11 +90,14 @@ final class SampleMixer {
         SampleDevice(id: "airpods", name: "AirPods Pro", short: "PODS", symbol: "airpods.pro"),
         SampleDevice(id: "interface", name: "USB Audio Interface", short: "USB", symbol: "cable.connector"),
         SampleDevice(id: "livingroom", name: "Living Room", short: "AIR", symbol: "airplayaudio"),
+        // A virtual device made in the routing window shows up like any other.
+        SampleDevice(id: "v-stream", name: "Stream Mix", short: "MIX", symbol: "waveform"),
     ]
     let inputs = [
         SampleDevice(id: "macmic", name: "MacBook Pro Microphone", short: "MAC", symbol: "mic.fill"),
         SampleDevice(id: "airpodsmic", name: "AirPods Pro", short: "PODS", symbol: "airpods.pro"),
         SampleDevice(id: "usbmic", name: "USB Microphone", short: "USB", symbol: "mic.fill"),
+        SampleDevice(id: "v-stream-in", name: "Stream Mix", short: "MIX", symbol: "waveform"),
     ]
 
     var outputID = "dell"
@@ -121,6 +124,9 @@ final class SampleMixer {
 
     /// Counts volume-key presses, so a HUD knows when to show itself.
     var keyPresses = 0
+
+    /// Opens the routing window; set by the gallery.
+    @ObservationIgnored var openRouting: () -> Void = {}
 
     init() {
         apps = SampleApps.make()
