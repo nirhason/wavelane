@@ -257,6 +257,26 @@ The rules that define it:
   with Reduce Motion; meters keep moving because they are information. Every
   control takes keyboard focus, and sliders answer the arrow keys.
 
+**One design, the others kept.** The app ships with Clear alone; there is no
+theme picker in 1.0. The directions differ in layout, not in colour, so each
+one offered to users would have to be built and tested against every state
+(trouble, waiting, excluded, keyboard, Reduce Transparency), which works
+against the first two priorities. What a user can already vary comes from the
+system: light or dark, and the accent colour. The owner asked on 2026-12-11
+that the other directions be kept so that one can be added later: Console,
+Lanes (floating and on one sheet) and Dials stay in `DesignGallery/Directions/`
+complete with HUD, icon and symbol. To keep that door open, the real panel's
+views hold no logic of their own: they read one model and send commands, so a
+second look is a second set of views over the same model.
+
+**Not designed yet: the routing window.** The round covered the menu-bar
+panel, the HUD, the icon and the symbol. The virtual devices and the cable
+editor of M5 and M6 live in a window of their own, opened from the panel, and
+that window still needs its own design before M5. It follows the rules above
+(glass for the window's toolbar and sidebar, plain content under it). In the
+panel itself, routing shows only as virtual devices appearing in the device
+menus and in each app's output menu.
+
 ## Known risks
 
 1. Volume returns to 100% if the app dies (inherent to taps). Mitigation:
