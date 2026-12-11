@@ -80,7 +80,7 @@ actor Watchdog {
             case .none:
                 break
             case .rebuild:
-                Log.watchdog.error("rebuild \(identity, privacy: .public): no callbacks for \(observation.secondsSinceCallbacksAdvanced) s, silent for \(observation.secondsSilentWhileAudioExpected) s, \(recent.count) rebuild(s) in the last minute")
+                Log.watchdog.error("rebuild \(Log.name(ofSession: identity), privacy: .public): no callbacks for \(observation.secondsSinceCallbacksAdvanced) s, silent for \(observation.secondsSilentWhileAudioExpected) s, \(recent.count) rebuild(s) in the last minute")
                 rebuilds[identity] = recent + [moment]
                 sinceSound[identity] = ((sinceSound[identity]?.count ?? 0) + 1, moment)
                 rebuiltInLastTick.append(identity)
@@ -88,7 +88,7 @@ actor Watchdog {
                 tracks[identity] = Track(callbacks: 0, lastAdvance: moment, lastSound: moment)
                 await reconciler.rebuild(identity: identity)
             case .quarantine:
-                Log.watchdog.error("quarantine \(identity, privacy: .public): no callbacks for \(observation.secondsSinceCallbacksAdvanced) s after \(recent.count) rebuilds")
+                Log.watchdog.error("quarantine \(Log.name(ofSession: identity), privacy: .public): no callbacks for \(observation.secondsSinceCallbacksAdvanced) s after \(recent.count) rebuilds")
                 tracks[identity] = nil
                 await reconciler.quarantine(identity: identity, reason: "The audio session stopped responding repeatedly.")
             }

@@ -165,7 +165,7 @@ public actor Engine {
         await exclusive {
             self.config = self.store.load()
             self.refreshHAL()
-            Log.engine.notice("started: core ABI \(sc_core_abi_version()), \(self.halState.devices.count) devices, output \(self.halState.defaultOutput ?? "none", privacy: .public)")
+            Log.engine.notice("started: core ABI \(sc_core_abi_version()), \(self.halState.devices.count) devices, output \(self.halState.defaultOutput.map(Log.tag) ?? "none", privacy: .public)")
             await self.replan()
             await self.publish()
         }
@@ -195,7 +195,7 @@ public actor Engine {
             self.ticks += 1
             if self.ticks % Self.ticksPerHealthLine == 0 {
                 for (identity, health) in observed {
-                    Log.engine.notice("health \(identity, privacy: .public): callbacks \(health.callbacks), peak \(health.inputPeak), NaN guard \(health.nanGuardHits)")
+                    Log.engine.notice("health \(Log.name(ofSession: identity), privacy: .public): callbacks \(health.callbacks), peak \(health.inputPeak), NaN guard \(health.nanGuardHits)")
                 }
             }
             // A session that had to be rebuilt may be one whose permission
@@ -262,7 +262,7 @@ public actor Engine {
             if restarted {
                 Log.engine.error("the audio service restarted")
             } else if events.contains(.topologyChanged) {
-                let output = self.halState.defaultOutput ?? "none"
+                let output = self.halState.defaultOutput.map(Log.tag) ?? "none"
                 Log.engine.notice("devices changed: \(self.halState.devices.count) devices, system output \(output, privacy: .public)")
             }
             if restarted || events.contains(.topologyChanged) { await self.replan() }
@@ -275,7 +275,7 @@ public actor Engine {
     private func perform(_ command: EngineCommand) async {
         switch command {
         case let .selectDevice(uid, role):
-            Log.engine.notice("select \(String(describing: role), privacy: .public): \(uid, privacy: .public)")
+            Log.engine.notice("select \(String(describing: role), privacy: .public): \(Log.tag(uid), privacy: .public)")
             try? hal.setDefaultDevice(uid, role: role)
             refreshHAL()
             await replan()

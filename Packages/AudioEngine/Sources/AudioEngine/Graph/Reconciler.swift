@@ -76,7 +76,7 @@ actor Reconciler {
     @discardableResult
     func rebuild(identity: String) async -> BuildFailure? {
         guard let spec = wanted[identity] else { return nil }
-        Log.sessions.notice("rebuilding \(identity, privacy: .public)")
+        Log.sessions.notice("rebuilding \(Log.name(ofSession: identity), privacy: .public)")
         await stopSession(identity)
         let failure = await build(spec)
         if failure == nil { quarantined[identity] = nil }
@@ -84,7 +84,7 @@ actor Reconciler {
     }
 
     func quarantine(identity: String, reason: String) async {
-        Log.sessions.error("quarantined \(identity, privacy: .public): \(reason, privacy: .public)")
+        Log.sessions.error("quarantined \(Log.name(ofSession: identity), privacy: .public): \(reason, privacy: .public)")
         await stopSession(identity)
         quarantined[identity] = reason
     }
@@ -125,7 +125,7 @@ actor Reconciler {
         guard let session = live.removeValue(forKey: identity) else { return }
         order.removeAll { $0 == identity }
         await session.stop()
-        Log.sessions.notice("stopped \(identity, privacy: .public)")
+        Log.sessions.notice("stopped \(Log.name(ofSession: identity), privacy: .public)")
     }
 
     private func build(_ spec: SessionSpec) async -> BuildFailure? {
@@ -136,7 +136,7 @@ actor Reconciler {
             order.append(identity)
             failures[identity] = nil
             nextAttempt[identity] = nil
-            Log.sessions.notice("started \(identity, privacy: .public) at gain \(spec.gain)")
+            Log.sessions.notice("started \(Log.name(ofSession: identity), privacy: .public) at gain \(spec.gain)")
             return nil
         } catch {
             let moment = now()
@@ -149,7 +149,7 @@ actor Reconciler {
             } else {
                 nextAttempt[identity] = moment.advanced(by: Self.retryDelays[min(recent.count, Self.retryDelays.count) - 1])
             }
-            Log.sessions.error("could not start \(identity, privacy: .public) (failure \(recent.count) in the last minute): \(String(describing: error), privacy: .public)")
+            Log.sessions.error("could not start \(Log.name(ofSession: identity), privacy: .public) (failure \(recent.count) in the last minute): \(Log.describe(error), privacy: .public)")
             return BuildFailure(identity: identity, error: error)
         }
     }
