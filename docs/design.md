@@ -177,7 +177,7 @@ reason are recorded here.
 |---|---|---|
 | M0 | Repo, skeleton, spikes | Decision table written (`docs/spikes.md`) |
 | M1 | Menu-bar shell, system rows, software volume + media keys + HUD for outputs without hardware volume | Unit tests, closed-loop tone test, manual matrix |
-| Design | Decided by the owner on 2026-12-10: before M2, the whole panel is designed once with sample data (per-app rows, meters, boost, later EQ and routing), plus the app icon and the menu-bar symbol. Several distinct directions; the owner picks one. | The owner has chosen a direction |
+| Design | Decided by the owner on 2026-12-10: before M2, the whole panel is designed once with sample data (per-app rows, meters, boost, later EQ and routing), plus the app icon and the menu-bar symbol. Several distinct directions; the owner picks one. **Chosen 2026-12-11: direction 1, "Clear"**, with its HUD, app icon and menu-bar symbol; see "Visual design". The owner's order of preference was Clear, Console, the Lanes-on-one-sheet mix, Dials. | The owner has chosen a direction (done) |
 | M2 | Per-app strips: volume, mute, meters, boost, grouping, exclusions | Limiter and grouping tests, 8 apps at once |
 | M3 | Redirect, device priorities, per-device settings, profiles, login item, Safe Mode | Planner tests, 12 h soak |
 | M4 | 10-band EQ, balance, smart boost, system EQ, headphone correction import | Biquad response and null tests |
@@ -189,6 +189,73 @@ Manual matrix, run at the end of every milestone: device hot-plug,
 sleep/wake, Bluetooth A2DP↔HFP, sample-rate change, `sudo killall
 coreaudiod`, `kill -9` of the app, Chrome and Safari, a Zoom or FaceTime
 call.
+
+## Visual design
+
+Chosen by the owner on 2026-12-11 from the design gallery (target
+`DesignGallery`, sources in `DesignGallery/`; it stays in the repo as the
+reference, and `ClearDirection.swift` is the drawing to follow). The real app
+under `App/` is restyled to match in the milestones that follow; nothing in
+it was changed by the design round.
+
+**Direction: "Clear".** One quiet sheet of glass with a plain list on it, as
+close to the system's own menus as the features allow. It was chosen over a
+mixing-desk layout ("Console", the owner's second choice), floating glass
+lanes ("Lanes", shown alone and resting on one sheet) and a grid of dials.
+
+The rules that define it:
+
+- **Glass.** One sheet of regular Liquid Glass for the panel, corner radius
+  26, and one for the HUD. Rows, sliders and meters are drawn on the glass,
+  never as glass of their own. The only other glass is a real button that
+  needs attention ("Try Again"). With Reduce Transparency the sheet becomes
+  the window background colour with a hairline border.
+- **Size and spacing.** Panel 372 points wide, 16 of padding. A system row is
+  a caption line and a slider line, 5 apart; system rows are 12 apart. An app
+  row is one line, 24 high, 9 apart. Sections are separated by a divider with
+  12 above and below.
+- **Type.** The system font throughout, no second typeface. Section and row
+  captions 11 semibold in the secondary colour; device names 12; app names
+  12.5; notices 11. Numbers use monospaced digits.
+- **Colour.** The user's own system accent colour for slider fills and for
+  anything switched on (an equalizer in use, an app sent to its own output).
+  Orange only for boost above 100%, yellow only for a warning, red only for a
+  meter near clipping. Everything else is the system's primary, secondary
+  and tertiary text colours. The panel has no brand colour; blue belongs to
+  the icon alone.
+- **Sliders.** A 4-point track and a 16-point round white thumb. The value
+  is not printed: it appears above the thumb while the pointer is on the
+  slider. App sliders run to 400%: 100% sits at 70% of the track with a small
+  tick and is easy to return to; the stretch beyond is tinted orange, and a
+  boosted app shows its percentage in orange beside the slider.
+- **Meters.** A 2-point hairline just under each track, in the text colour,
+  turning red near the top. Present, never loud.
+- **Rows.** System rows: Output, Input, Sound Effects, each with a device
+  menu on the caption line and a mute button left of the slider. App rows:
+  icon (22), name, mute, slider, equalizer button, output button. The output
+  button shows the symbol of the device the app plays through, in the accent
+  colour when the app has an output of its own.
+- **Order.** Pinned apps first under "Pinned", then "Apps"; hidden apps stay
+  out of the list behind "N hidden" at the bottom. An excluded app is a row
+  with no controls: "Left alone during calls" and a lock.
+- **Where things open.** The 10-band equalizer is a popover from the row's
+  equalizer button (the system output has its own on the Output row). The
+  per-app output picker is a menu from the row's output button. Pin, hide
+  and exclude are on the row's right-click menu.
+- **Notices.** Trouble is a line directly under the row it concerns, with a
+  yellow warning sign and one action ("Software volume stopped responding",
+  "Try Again"). Waiting is a spinner and a sentence on the "Apps" caption
+  line ("Waiting for audio access…").
+- **HUD.** A glass capsule, 250 × 56: speaker symbol, device name, one thin
+  bar. No number.
+- **App icon.** A white wave running between two lanes, on blue glass
+  (`ClearIcon`).
+- **Menu-bar symbol.** The same wave between two lines, drawn as a template
+  image in a 22 × 18 box (`ClearSymbol`). The wave grows with the output
+  volume; muted, it lies flat under a slash.
+- **Motion and keyboard.** Transitions are short and are dropped entirely
+  with Reduce Motion; meters keep moving because they are information. Every
+  control takes keyboard focus, and sliders answer the arrow keys.
 
 ## Known risks
 
