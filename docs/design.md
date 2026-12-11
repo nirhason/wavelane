@@ -210,7 +210,7 @@ The rules that define it:
   never as glass of their own. The only other glass is a real button that
   needs attention ("Try Again"). With Reduce Transparency the sheet becomes
   the window background colour with a hairline border.
-- **Size and spacing.** Panel 372 points wide, 16 of padding. A system row is
+- **Size and spacing.** Panel 400 points wide, 16 of padding. A system row is
   a caption line and a slider line, 5 apart; system rows are 12 apart. An app
   row is one line, 24 high, 9 apart. Sections are separated by a divider with
   12 above and below.
@@ -227,7 +227,10 @@ The rules that define it:
   is not printed: it appears above the thumb while the pointer is on the
   slider. App sliders run to 400%: 100% sits at 70% of the track with a small
   tick and is easy to return to; the stretch beyond is tinted orange, and a
-  boosted app shows its percentage in orange beside the slider.
+  boosted app shows its percentage in orange beside the slider. That
+  percentage has a fixed place, 32 points wide, in every app row, empty when
+  the app is not boosted: the slider must not change length while it is
+  dragged across 100%, or the thumb slips from under the pointer.
 - **Meters.** A 2-point hairline just under each track, in the text colour,
   turning red near the top. Present, never loud.
 - **Rows.** System rows: Output, Input, Sound Effects, each with a device
@@ -289,6 +292,9 @@ made, fed and listened to:
   source cards on the left with a port per channel, the device's channels on
   the right, a cable per connection; a click on a port and then on a port of
   the other side connects or disconnects the two.
+  With more channels than fit, the cables view scrolls down and the matrix
+  scrolls sideways; in the matrix only the squares move, the names and the
+  level sliders stay in place.
 - Sliders, meters, type and colour are the panel's own. Cables and filled
   squares are in the accent colour; a muted source's are grey.
 - In the panel, a virtual device appears in the device menus and in each

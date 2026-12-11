@@ -359,102 +359,142 @@ struct RoutingMatrixEditor: View {
     @Bindable var device: SampleVirtualDevice
 
     private let cell: CGFloat = 26
+    private let gap: CGFloat = 4
+    private let headerHeight: CGFloat = 16
 
     var body: some View {
+        let gridWidth = CGFloat(device.channels) * (cell + gap) - gap
         VStack(alignment: .leading, spacing: 10) {
             RoutingCaption(title: "Sources and channels", symbol: "arrow.down.forward.circle") {
                 AddSourceMenu(routing: routing, device: device)
             }
-            ScrollView(.horizontal) {
-                Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 4) {
-                    GridRow {
-                        Text("To channel")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 196, alignment: .trailing)
-                        Color.clear.frame(width: 14, height: 1)
-                        ForEach(0..<device.channels, id: \.self) { channel in
-                            Text("\(channel + 1)")
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .frame(width: cell)
-                        }
-                        Color.clear.frame(width: 1, height: 1)
-                    }
-                    ForEach(device.sources) { source in
-                        ForEach(source.channelNames.indices, id: \.self) { channel in
-                            GridRow {
-                                if channel == 0 {
-                                    HStack(spacing: 8) {
-                                        SourceIcon(source: source)
-                                        Text(source.name)
-                                            .font(.system(size: 13))
-                                            .lineLimit(1)
-                                    }
-                                    .frame(width: 196, alignment: .leading)
-                                } else {
-                                    Color.clear.frame(width: 196, height: 1)
-                                }
-                                Text(source.channelNames[channel])
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 14)
-                                ForEach(0..<device.channels, id: \.self) { target in
-                                    let link = RouteLink(from: channel, to: target)
-                                    MatrixCell(
-                                        on: source.links.contains(link), muted: source.muted, size: cell,
-                                        label: "\(source.name) \(source.channelNames[channel]) to channel \(target + 1)"
-                                    ) { device.toggle(link, of: source) }
-                                }
-                                if channel == 0 {
-                                    HStack(spacing: 4) {
-                                        RoutingMuteButton(muted: Bindable(source).muted, name: source.name)
-                                        ClearSlider(
-                                            label: "\(source.name) level", valueText: percent(source.volume),
-                                            position: Bindable(source).volume, boostFrom: nil, muted: source.muted,
-                                            level: { source.sentLevel }
-                                        )
-                                        .frame(width: 170)
-                                        RoutingRemoveButton(label: "Remove \(source.name)") {
-                                            device.sources.removeAll { $0.id == source.id }
-                                        }
-                                    }
-                                    .padding(.leading, 10)
-                                } else {
-                                    Color.clear.frame(width: 1, height: 1)
-                                }
-                            }
-                        }
-                        Divider().gridCellUnsizedAxes(.horizontal)
-                    }
-                    GridRow {
-                        Text("Level")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 196, alignment: .trailing)
-                        Color.clear.frame(width: 14, height: 1)
-                        ForEach(0..<device.channels, id: \.self) { channel in
-                            LevelReader(level: { device.level(ofChannel: channel) }) { value in
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.1))
-                                    .frame(width: 4, height: 26)
-                                    .overlay(alignment: .bottom) {
-                                        Capsule()
-                                            .fill(value > 0.92 ? Color.red : Color.primary.opacity(0.6))
-                                            .frame(height: 26 * value)
-                                    }
-                                    .frame(width: cell)
-                            }
-                        }
-                        Color.clear.frame(width: 1, height: 1)
-                    }
+            // Three columns with the same row heights. Only the middle one, the
+            // squares, scrolls sideways: with 16 channels the names and the
+            // level sliders stay where they are.
+            HStack(alignment: .top, spacing: 0) {
+                names
+                ScrollView(.horizontal) {
+                    squares.padding(.bottom, 12)
                 }
-                .padding(.bottom, 6)
+                .frame(maxWidth: gridWidth)
+                levels
+                Spacer(minLength: 0)
             }
             Text("A filled square sends that source's channel to that channel of the device.")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
         }
+    }
+
+    /// Left column: each source's icon and name, and its channel names.
+    private var names: some View {
+        VStack(alignment: .leading, spacing: gap) {
+            Text("To channel")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .frame(width: 196, height: headerHeight, alignment: .trailing)
+            ForEach(device.sources) { source in
+                ForEach(source.channelNames.indices, id: \.self) { channel in
+                    HStack(spacing: gap) {
+                        HStack(spacing: 8) {
+                            if channel == 0 {
+                                SourceIcon(source: source)
+                                Text(source.name)
+                                    .font(.system(size: 13))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(width: 196, alignment: .leading)
+                        Text(source.channelNames[channel])
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 14)
+                    }
+                    .frame(height: cell)
+                }
+                Divider().frame(height: 1)
+            }
+            Text("Level")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .frame(width: 196, height: cell, alignment: .trailing)
+        }
+        .frame(width: 214)
+        .padding(.trailing, gap)
+    }
+
+    /// Middle column: one square per source channel and device channel.
+    private var squares: some View {
+        VStack(alignment: .leading, spacing: gap) {
+            HStack(spacing: gap) {
+                ForEach(0..<device.channels, id: \.self) { channel in
+                    Text("\(channel + 1)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: cell)
+                }
+            }
+            .frame(height: headerHeight)
+            ForEach(device.sources) { source in
+                ForEach(source.channelNames.indices, id: \.self) { channel in
+                    HStack(spacing: gap) {
+                        ForEach(0..<device.channels, id: \.self) { target in
+                            let link = RouteLink(from: channel, to: target)
+                            MatrixCell(
+                                on: source.links.contains(link), muted: source.muted, size: cell,
+                                label: "\(source.name) \(source.channelNames[channel]) to channel \(target + 1)"
+                            ) { device.toggle(link, of: source) }
+                        }
+                    }
+                }
+                Divider().frame(height: 1)
+            }
+            HStack(spacing: gap) {
+                ForEach(0..<device.channels, id: \.self) { channel in
+                    LevelReader(level: { device.level(ofChannel: channel) }) { value in
+                        Capsule()
+                            .fill(Color.primary.opacity(0.1))
+                            .frame(width: 4, height: cell)
+                            .overlay(alignment: .bottom) {
+                                Capsule()
+                                    .fill(value > 0.92 ? Color.red : Color.primary.opacity(0.6))
+                                    .frame(height: cell * value)
+                            }
+                            .frame(width: cell)
+                    }
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// Right column: mute, level and remove, on each source's first row.
+    private var levels: some View {
+        VStack(alignment: .leading, spacing: gap) {
+            Color.clear.frame(height: headerHeight)
+            ForEach(device.sources) { source in
+                ForEach(source.channelNames.indices, id: \.self) { channel in
+                    HStack(spacing: 4) {
+                        if channel == 0 {
+                            RoutingMuteButton(muted: Bindable(source).muted, name: source.name)
+                            ClearSlider(
+                                label: "\(source.name) level", valueText: percent(source.volume),
+                                position: Bindable(source).volume, boostFrom: nil, muted: source.muted,
+                                level: { source.sentLevel }
+                            )
+                            .frame(width: 170)
+                            RoutingRemoveButton(label: "Remove \(source.name)") {
+                                device.sources.removeAll { $0.id == source.id }
+                            }
+                        }
+                    }
+                    .frame(height: cell)
+                }
+                Divider().frame(height: 1)
+            }
+        }
+        .frame(width: 228, alignment: .leading)
+        .padding(.leading, 10)
     }
 }
 

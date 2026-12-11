@@ -368,6 +368,7 @@ struct AddSourceMenu: View {
             Section("Apps") {
                 ForEach(Array(routing.mixer.apps.enumerated()), id: \.element.id) { index, app in
                     Button(app.name) { device.sources.append(routing.appSource(index, volume: 1, to: 0)) }
+                        .disabled(device.sources.contains { $0.name == app.name })
                 }
             }
             Section("Inputs") {
@@ -377,6 +378,7 @@ struct AddSourceMenu: View {
                             index, mono: true, links: [RouteLink(from: 0, to: 0), RouteLink(from: 0, to: 1)]
                         ))
                     }
+                    .disabled(device.sources.contains { $0.name == input.name })
                 }
             }
         } label: {

@@ -63,6 +63,9 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
             if value("routing") == "1" { showRouting() }
             if let editor = value("editor").flatMap(RoutingEditor.init(rawValue:)) { routing.editor = editor }
             if let id = value("vdevice"), routing.devices.contains(where: { $0.id == id }) { routing.selectedID = id }
+            if let count = value("channels").flatMap(Int.init), [2, 4, 6, 8, 16].contains(count) {
+                routing.selected?.setChannels(count)
+            }
             if let frame = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "frame" })?.value {
                 place(frame.split(separator: ",").compactMap { Double($0) })

@@ -6,7 +6,7 @@ import SwiftUI
 
 enum Clear {
     static let theme = Theme(accent: .accentColor, boost: .orange)
-    static let width: CGFloat = 372
+    static let width: CGFloat = 400
 }
 
 struct ClearPanel: View {
@@ -239,13 +239,16 @@ private struct ClearAppRow: View {
                     boostFrom: BoostScale.unity, muted: app.muted, level: { meters.level(of: app) }
                 )
 
-                if app.isBoosted {
-                    Text(app.percentText)
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Clear.theme.boost)
-                        .fixedSize()
-                        .help("Boosted above 100%")
-                }
+                // Always takes its place, so that the slider keeps its length
+                // when a drag crosses 100% and the thumb stays under the pointer.
+                Text(app.isBoosted ? app.percentText : "")
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Clear.theme.boost)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(width: 32, alignment: .leading)
+                    .help(app.isBoosted ? "Boosted above 100%" : "")
+                    .accessibilityHidden(true)
 
                 EQButton(title: app.name, eq: app.eq, theme: Clear.theme) { isOn in
                     Image(systemName: "slider.vertical.3")
