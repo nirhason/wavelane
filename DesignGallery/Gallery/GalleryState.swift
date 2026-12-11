@@ -51,7 +51,9 @@ final class GalleryState {
     var showInMenuBar = false
 
     /// `wavelane-gallery://set?direction=2&appearance=dark…`: lets the gallery
-    /// be switched from outside, for taking screenshots.
+    /// be switched from outside, for taking screenshots. Only reached when the
+    /// gallery was started with `--automation`. The menu-bar preview is left
+    /// out on purpose: only a click in the gallery turns that on.
     func apply(_ url: URL, mixer: SampleMixer) {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         for item in items {
@@ -63,7 +65,6 @@ final class GalleryState {
             case "backdrop": backdrop = Backdrop(rawValue: value) ?? backdrop
             case "motion": reduceMotion = on
             case "transparency": reduceTransparency = on
-            case "menubar": showInMenuBar = on
             case "trouble": mixer.showTrouble = on
             case "waiting": mixer.showWaiting = on
             case "hidden": mixer.showHidden = on

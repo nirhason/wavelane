@@ -69,12 +69,20 @@ private struct BackdropView: View {
                         let y = (sin(t * 78.233) * 12543.123).truncatingRemainder(dividingBy: 1).magnitude * size.height
                         let radius = 40 + (sin(t * 3.7) + 1) * 70
                         let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
-                        context.fill(Path(ellipseIn: rect), with: .color(colors[index % colors.count].opacity(0.55)))
+                        context.fill(Path(ellipseIn: rect), with: .color(colors[index % colors.count].opacity(0.5)))
                     }
-                    for index in 0..<9 {
-                        let y = size.height * (Double(index) + 0.5) / 9
-                        let bar = CGRect(x: 0, y: y, width: size.width, height: 3)
-                        context.fill(Path(bar), with: .color(.black.opacity(0.35)))
+                }
+                .blur(radius: 18)
+                // Hard edges too: lines of dark and light "text".
+                Canvas { context, size in
+                    for index in 0..<16 {
+                        let y = size.height * (Double(index) + 0.5) / 16
+                        let width = size.width * (0.35 + 0.6 * (sin(Double(index) * 2.3) + 1) / 2)
+                        let bar = CGRect(x: 30, y: y, width: width, height: 5)
+                        context.fill(
+                            Path(roundedRect: bar, cornerRadius: 2.5),
+                            with: .color(index.isMultiple(of: 3) ? .white.opacity(0.55) : .black.opacity(0.4))
+                        )
                     }
                 }
             }

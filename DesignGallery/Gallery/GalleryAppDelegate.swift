@@ -44,15 +44,19 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    /// The gallery can be switched from outside with `wavelane-gallery://`
+    /// links, for taking screenshots, but only when it was started with
+    /// `--automation`. Opened normally, it ignores every such link, so no web
+    /// page or other app can drive it.
+    private let automation = CommandLine.arguments.contains("--automation")
+
     func application(_ application: NSApplication, open urls: [URL]) {
+        guard automation else { return }
         for url in urls where url.scheme == "wavelane-gallery" {
             state.apply(url, mixer: mixer)
             if let frame = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "frame" })?.value {
-                let parts = frame.split(separator: ",").compactMap { Double($0) }
-                if parts.count == 4 {
-                    window?.setFrame(NSRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3]), display: true)
-                }
+                place(frame.split(separator: ",").compactMap { Double($0) })
             }
             if let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "snapshot" })?.value {
@@ -65,11 +69,23 @@ final class GalleryAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Moves the window to x, y, width, height, kept to a sensible size and
+    /// entirely on a screen.
+    private func place(_ parts: [Double]) {
+        guard parts.count == 4, parts.allSatisfy(\.isFinite), let window,
+              let screen = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let width = min(max(parts[2], window.contentMinSize.width), screen.width)
+        let height = min(max(parts[3], window.contentMinSize.height), screen.height)
+        let x = min(max(parts[0], screen.minX), screen.maxX - width)
+        let y = min(max(parts[1], screen.minY), screen.maxY - height)
+        window.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+    }
+
     /// Writes the window's own drawing to the temporary folder as a PNG, for
     /// checking layout. It cannot see what is behind the window, so glass
     /// comes out empty; a real screenshot is the only way to judge that.
     private func snapshot(named name: String) {
-        let safe = name.filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        let safe = String(name.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }.prefix(40))
         guard !safe.isEmpty, let view = window?.contentView,
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: bitmap)
