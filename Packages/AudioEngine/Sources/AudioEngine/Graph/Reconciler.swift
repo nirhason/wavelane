@@ -76,7 +76,7 @@ actor Reconciler {
     @discardableResult
     func rebuild(identity: String) async -> BuildFailure? {
         guard let spec = wanted[identity] else { return nil }
-        Log.sessions.info("rebuilding \(identity, privacy: .public)")
+        Log.sessions.notice("rebuilding \(identity, privacy: .public)")
         await stopSession(identity)
         let failure = await build(spec)
         if failure == nil { quarantined[identity] = nil }
@@ -112,7 +112,7 @@ actor Reconciler {
         failures.removeAll()
         quarantined.removeAll()
         nextAttempt.removeAll()
-        Log.sessions.info("abandoned \(sessions.count) session(s) after an audio service restart")
+        Log.sessions.notice("abandoned \(sessions.count) session(s) after an audio service restart")
         for session in sessions { session.abandon() }
     }
 
@@ -125,7 +125,7 @@ actor Reconciler {
         guard let session = live.removeValue(forKey: identity) else { return }
         order.removeAll { $0 == identity }
         await session.stop()
-        Log.sessions.info("stopped \(identity, privacy: .public)")
+        Log.sessions.notice("stopped \(identity, privacy: .public)")
     }
 
     private func build(_ spec: SessionSpec) async -> BuildFailure? {
@@ -136,7 +136,7 @@ actor Reconciler {
             order.append(identity)
             failures[identity] = nil
             nextAttempt[identity] = nil
-            Log.sessions.info("started \(identity, privacy: .public) at gain \(spec.gain)")
+            Log.sessions.notice("started \(identity, privacy: .public) at gain \(spec.gain)")
             return nil
         } catch {
             let moment = now()

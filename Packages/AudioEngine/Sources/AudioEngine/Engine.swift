@@ -165,7 +165,7 @@ public actor Engine {
         await exclusive {
             self.config = self.store.load()
             self.refreshHAL()
-            Log.engine.info("started: core ABI \(sc_core_abi_version()), \(self.halState.devices.count) devices, output \(self.halState.defaultOutput ?? "none", privacy: .public)")
+            Log.engine.notice("started: core ABI \(sc_core_abi_version()), \(self.halState.devices.count) devices, output \(self.halState.defaultOutput ?? "none", privacy: .public)")
             await self.replan()
             await self.publish()
         }
@@ -195,7 +195,7 @@ public actor Engine {
             self.ticks += 1
             if self.ticks % Self.ticksPerHealthLine == 0 {
                 for (identity, health) in observed {
-                    Log.engine.info("health \(identity, privacy: .public): callbacks \(health.callbacks), peak \(health.inputPeak), NaN guard \(health.nanGuardHits)")
+                    Log.engine.notice("health \(identity, privacy: .public): callbacks \(health.callbacks), peak \(health.inputPeak), NaN guard \(health.nanGuardHits)")
                 }
             }
             // A session that had to be rebuilt may be one whose permission
@@ -263,7 +263,7 @@ public actor Engine {
                 Log.engine.error("the audio service restarted")
             } else if events.contains(.topologyChanged) {
                 let output = self.halState.defaultOutput ?? "none"
-                Log.engine.info("devices changed: \(self.halState.devices.count) devices, system output \(output, privacy: .public)")
+                Log.engine.notice("devices changed: \(self.halState.devices.count) devices, system output \(output, privacy: .public)")
             }
             if restarted || events.contains(.topologyChanged) { await self.replan() }
             await self.publish()
@@ -275,7 +275,7 @@ public actor Engine {
     private func perform(_ command: EngineCommand) async {
         switch command {
         case let .selectDevice(uid, role):
-            Log.engine.info("select \(String(describing: role), privacy: .public): \(uid, privacy: .public)")
+            Log.engine.notice("select \(String(describing: role), privacy: .public): \(uid, privacy: .public)")
             try? hal.setDefaultDevice(uid, role: role)
             refreshHAL()
             await replan()
@@ -307,12 +307,12 @@ public actor Engine {
                 }
             }
         case .systemWillSleep:
-            Log.engine.info("sleep: stopping sessions")
+            Log.engine.notice("sleep: stopping sessions")
             asleep = true
             plan = []
             await reconciler.stopAll()
         case .systemDidWake:
-            Log.engine.info("wake: planning afresh")
+            Log.engine.notice("wake: planning afresh")
             asleep = false
             await reconciler.stopAll()
             refreshHAL()
@@ -370,7 +370,7 @@ public actor Engine {
         guard probeTask == nil else { return }
         let previous = permission
         if !recheck { permission = .requesting }
-        Log.engine.info("permission probe started (recheck: \(recheck))")
+        Log.engine.notice("permission probe started (recheck: \(recheck))")
         let probe = permissionProbe
         probeTask = Task { [weak self] in
             let verdict = await probe(recheck)
@@ -395,7 +395,7 @@ public actor Engine {
                     self.probeRetryDelay = Self.firstProbeRetry
                 }
             }
-            Log.engine.info("permission probe: \(verdict.map { "\($0)" } ?? "inconclusive", privacy: .public); permission is now \(String(describing: self.permission), privacy: .public)")
+            Log.engine.notice("permission probe: \(verdict.map { "\($0)" } ?? "inconclusive", privacy: .public); permission is now \(String(describing: self.permission), privacy: .public)")
             await self.replan()
             await self.publish()
         }

@@ -40,12 +40,12 @@ final class MediaKeyTap {
         CGEvent.tapEnable(tap: port, enable: true)
         self.port = port
         self.source = source
-        Self.log.info("listening for the volume keys")
+        Self.log.notice("listening for the volume keys")
         return true
     }
 
     func stop() {
-        if port != nil { Self.log.info("volume keys released to the system") }
+        if port != nil { Self.log.notice("volume keys released to the system") }
         if let port { CGEvent.tapEnable(tap: port, enable: false) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let port { CFMachPortInvalidate(port) }
