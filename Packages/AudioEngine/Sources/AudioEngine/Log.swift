@@ -11,8 +11,15 @@ import os
 ///
 /// Devices are named by a tag, never by their identifier: an identifier can
 /// be a hardware address (a Bluetooth headset's is its MAC address), and
-/// what is written here stays on disk and travels in a sysdiagnose. To find
-/// a device's tag: `printf %s "<uid>" | shasum -a 256 | cut -c1-8`.
+/// what is written here stays on disk and travels in a sysdiagnose. A tag
+/// depends on a key made once per installation and kept in the app's own
+/// preferences, never in the log: a hardware address has few enough possible
+/// values that a plain hash of one could be found again by trying them all.
+/// Four bytes are plenty to tell a handful of devices apart.
+///
+/// To find a device's tag on the Mac the log came from:
+/// `defaults read <bundle id> LogTagKey` gives the key in hex, then
+/// `printf %s "<uid>" | openssl dgst -sha256 -mac HMAC -macopt hexkey:<key> | tail -c 65 | cut -c1-8`.
 ///
 /// Read it with Console, or:
 /// `log show --last 1h --predicate 'subsystem == "<bundle id>"'`
@@ -22,10 +29,23 @@ enum Log {
     static let sessions = Logger(subsystem: subsystem, category: "sessions")
     static let watchdog = Logger(subsystem: subsystem, category: "watchdog")
 
-    /// A short one-way name for a device, the same every time.
-    static func tag(_ uid: String) -> String {
-        let digest = SHA256.hash(data: Data(uid.utf8))
-        return "dev-" + digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+    /// The key this installation's tags depend on.
+    static let installKey = tagKey(in: .standard)
+
+    /// Reads the key from the preferences, making and storing it the first time.
+    static func tagKey(in defaults: UserDefaults) -> SymmetricKey {
+        let name = "LogTagKey"
+        if let stored = defaults.data(forKey: name), stored.count == 32 { return SymmetricKey(data: stored) }
+        let key = SymmetricKey(size: .bits256)
+        defaults.set(key.withUnsafeBytes { Data($0) }, forKey: name)
+        return key
+    }
+
+    /// A short name for a device, the same every time on this installation,
+    /// that cannot be turned back into the identifier without the key.
+    static func tag(_ uid: String, key: SymmetricKey = installKey) -> String {
+        let code = HMAC<SHA256>.authenticationCode(for: Data(uid.utf8), using: key)
+        return "dev-" + code.prefix(4).map { String(format: "%02x", $0) }.joined()
     }
 
     /// A session's identity (`kind:device:rate`) with the device as its tag.

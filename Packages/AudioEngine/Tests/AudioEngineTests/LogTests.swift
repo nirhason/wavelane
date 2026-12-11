@@ -1,3 +1,5 @@
+import CryptoKit
+import Foundation
 import Testing
 @testable import AudioEngine
 
@@ -9,10 +11,33 @@ import Testing
 
     @Test func aDeviceTagHidesTheIdentifierAndStaysTheSame() {
         let tag = Log.tag(headset)
-        #expect(tag == "dev-7fb48aee")
+        #expect(tag.wholeMatch(of: /dev-[0-9a-f]{8}/) != nil)
         #expect(!tag.contains("34-0E"))
         #expect(Log.tag(headset) == tag)
         #expect(Log.tag("BuiltInSpeakerDevice") != tag)
+    }
+
+    /// A hardware address has few possible values: a plain hash of one can be
+    /// found again by trying them all. The tag depends on a key that is
+    /// never written to the log.
+    @Test func aTagCannotBeWorkedOutWithoutTheKey() {
+        let one = SymmetricKey(data: Data(repeating: 1, count: 32))
+        let other = SymmetricKey(data: Data(repeating: 2, count: 32))
+        #expect(Log.tag(headset, key: one) == Log.tag(headset, key: one))
+        #expect(Log.tag(headset, key: one) != Log.tag(headset, key: other))
+        // The first four bytes of the plain SHA-256 of the identifier.
+        #expect(Log.tag(headset) != "dev-7fb48aee")
+    }
+
+    @Test func theKeyIsMadeOnceAndKept() throws {
+        let suite = "LogTests.theKeyIsMadeOnceAndKept"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let first = Log.tagKey(in: defaults)
+        #expect(first.bitCount == 256)
+        #expect(Log.tag(headset, key: Log.tagKey(in: defaults)) == Log.tag(headset, key: first))
     }
 
     @Test func aSessionNameKeepsItsKindAndRateButNotItsDevice() {
