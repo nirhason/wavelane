@@ -97,19 +97,19 @@ private struct ControlBar: View {
     @Bindable var mixer: SampleMixer
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             // Room for the window's close, minimise and zoom buttons.
             Color.clear.frame(width: 62, height: 1)
 
             Picker("כיוון", selection: $state.direction) {
                 ForEach(Direction.allCases) { direction in
-                    Text("\(direction.rawValue) · \(direction.name)").tag(direction)
+                    Text(direction == .lanesOnSheet ? "3+1 · שילוב" : "\(direction.rawValue) · \(direction.name)").tag(direction)
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            .help("⌘1 עד ⌘4")
+            .help("⌘1 עד ⌘5")
 
             Spacer(minLength: 8)
 
@@ -136,7 +136,7 @@ private struct ControlBar: View {
             }
             .fixedSize()
 
-            Toggle("נסה בשורת התפריטים", isOn: $state.showInMenuBar)
+            Toggle("בשורת התפריטים", isOn: $state.showInMenuBar)
                 .toggleStyle(.button)
                 .help("מציג את הסמל של הכיוון בשורת התפריטים האמיתית. לחיצה עליו פותחת את החלונית מתחתיו.")
         }

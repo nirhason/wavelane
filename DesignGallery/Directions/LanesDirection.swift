@@ -19,29 +19,43 @@ enum Lanes {
 struct LanesPanel: View {
     let mixer: SampleMixer
     let meters: SampleMeters
+    /// The mix of directions 3 and 1: the same lanes, resting on one sheet of
+    /// glass instead of each floating on its own.
+    var onSheet = false
     @ReducedMotion private var reduceMotion
 
+    /// A lane's full length, which is also how far a drag covers its range.
+    private var laneWidth: CGFloat { onSheet ? Lanes.width - 20 : Lanes.width }
+
     var body: some View {
-        @Bindable var mixer = mixer
-        GlassEffectContainer(spacing: 2) {
-            VStack(spacing: Lanes.gap) {
+        if onSheet {
+            lanes
+                .padding(10)
+                .surface(in: .rect(cornerRadius: 34))
+        } else {
+            GlassEffectContainer(spacing: 2) { lanes }
+        }
+    }
+
+    private var lanes: some View {
+            VStack(spacing: onSheet ? 6 : Lanes.gap) {
                 systemModule
 
                 if mixer.showWaiting {
-                    HStack(spacing: 8) {
+                    let notice = HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text("Waiting for audio access…")
                             .font(Lanes.font(12, .medium))
                     }
                     .frame(height: 30)
                     .frame(maxWidth: .infinity)
-                    .surface(in: .capsule)
+                    if onSheet { notice } else { notice.surface(in: .capsule) }
                 }
 
-                ForEach(mixer.pinned) { AppLane(app: $0, mixer: mixer, meters: meters, height: 48) }
-                ForEach(mixer.regular) { AppLane(app: $0, mixer: mixer, meters: meters, height: 38) }
+                ForEach(mixer.pinned) { appLane($0, height: 48) }
+                ForEach(mixer.regular) { appLane($0, height: 38) }
                 if mixer.showHidden {
-                    ForEach(mixer.hiddenApps) { AppLane(app: $0, mixer: mixer, meters: meters, height: 32).opacity(0.7) }
+                    ForEach(mixer.hiddenApps) { appLane($0, height: 32).opacity(0.7) }
                 }
 
                 HStack(spacing: Lanes.gap) {
@@ -59,7 +73,7 @@ struct LanesPanel: View {
                         .contentShape(.capsule)
                     }
                     .buttonStyle(.plain)
-                    .surface(.regular.interactive(), in: .capsule)
+                    .lanePiece(floating: !onSheet, in: .capsule)
                     Spacer()
                     GearMenu(mixer: mixer) {
                         Image(systemName: "gearshape.fill")
@@ -67,20 +81,23 @@ struct LanesPanel: View {
                             .frame(width: 28, height: 28)
                             .contentShape(.circle)
                     }
-                    .surface(.regular.interactive(), in: .circle)
+                    .lanePiece(floating: !onSheet, in: .circle)
                 }
             }
-        }
-        .frame(width: Lanes.width)
+        .frame(width: laneWidth)
         .motion(.snappy(duration: 0.3), reduced: reduceMotion, value: mixer.showHidden)
         .motion(.snappy(duration: 0.3), reduced: reduceMotion, value: mixer.pinned.map(\.id))
+    }
+
+    private func appLane(_ app: SampleApp, height: CGFloat) -> some View {
+        AppLane(app: app, mixer: mixer, meters: meters, height: height, width: laneWidth, floating: !onSheet)
     }
 
     /// Output, input and sound effects share one piece of glass.
     private var systemModule: some View {
         @Bindable var mixer = mixer
-        let inner = Lanes.width - 16
-        return VStack(spacing: 6) {
+        let inner = onSheet ? laneWidth : Lanes.width - 16
+        let module = VStack(spacing: 6) {
             Lane(
                 label: "Output volume", valueText: percent(mixer.outputLevel), position: $mixer.outputLevel,
                 boostFrom: nil, color: Lanes.teal, muted: mixer.outputMuted, height: 48, width: inner,
@@ -150,8 +167,13 @@ struct LanesPanel: View {
                 }
             }
         }
-        .padding(8)
-        .surface(in: .rect(cornerRadius: 32))
+        return Group {
+            if onSheet {
+                module.padding(.bottom, 4)
+            } else {
+                module.padding(8).surface(in: .rect(cornerRadius: 32))
+            }
+        }
     }
 
     private func endpointText(
@@ -184,6 +206,8 @@ private struct AppLane: View {
     let mixer: SampleMixer
     let meters: SampleMeters
     let height: CGFloat
+    let width: CGFloat
+    let floating: Bool
 
     private var large: Bool { height > 44 }
 
@@ -209,15 +233,15 @@ private struct AppLane: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 8)
             .frame(height: height)
-            .surface(.clear, in: .capsule)
+            .excludedLane(floating: floating)
             .contentShape(.capsule)
             .appActions(app)
             .accessibilityElement(children: .combine)
         } else {
             Lane(
                 label: "\(app.name) volume", valueText: app.percentText, position: app.position,
-                boostFrom: BoostScale.unity, color: app.tint, muted: app.muted, height: height, width: Lanes.width,
-                floating: true, history: { meters.history(of: app) }
+                boostFrom: BoostScale.unity, color: app.tint, muted: app.muted, height: height, width: width,
+                floating: floating, history: { meters.history(of: app) }
             ) {
                 Button { app.muted.toggle() } label: {
                     AppIcon(app: app, size: large ? 28 : 24)
@@ -270,6 +294,26 @@ private struct AppLane: View {
                 }
             }
             .appActions(app)
+        }
+    }
+}
+
+private extension View {
+    /// A small piece next to the lanes: its own glass when the lanes float,
+    /// a quiet fill when they rest on a sheet.
+    @ViewBuilder func lanePiece(floating: Bool, in shape: some Shape) -> some View {
+        if floating {
+            surface(.regular.interactive(), in: shape)
+        } else {
+            background(Color.primary.opacity(0.08), in: shape)
+        }
+    }
+
+    @ViewBuilder func excludedLane(floating: Bool) -> some View {
+        if floating {
+            surface(.clear, in: .capsule)
+        } else {
+            overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
         }
     }
 }

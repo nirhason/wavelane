@@ -31,7 +31,7 @@ enum Backdrop: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .desktop: "שולחן העבודה שלי"
+        case .desktop: "שולחן העבודה"
         case .light: "רקע בהיר"
         case .dark: "רקע כהה"
         case .vivid: "רקע צבעוני"
