@@ -97,9 +97,9 @@ private struct ControlBar: View {
     @Bindable var mixer: SampleMixer
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             // Room for the window's close, minimise and zoom buttons.
-            Color.clear.frame(width: 62, height: 1)
+            Color.clear.frame(width: 58, height: 1)
 
             Picker("כיוון", selection: $state.direction) {
                 ForEach(Direction.allCases) { direction in
@@ -136,11 +136,11 @@ private struct ControlBar: View {
             }
             .fixedSize()
 
-            Toggle("בשורת התפריטים", isOn: $state.showInMenuBar)
+            Toggle("שורת התפריטים", isOn: $state.showInMenuBar)
                 .toggleStyle(.button)
                 .help("מציג את הסמל של הכיוון בשורת התפריטים האמיתית. לחיצה עליו פותחת את החלונית מתחתיו.")
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(height: 46)
         .surface(in: .capsule)
     }
