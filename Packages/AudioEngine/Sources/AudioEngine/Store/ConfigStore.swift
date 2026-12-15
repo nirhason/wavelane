@@ -1,5 +1,46 @@
 import Foundation
 
+/// What the user has chosen for one app.
+public struct AppSettings: Codable, Sendable, Equatable {
+    /// 0...4, where 1 is 100% (not gain).
+    public var volume: Float
+    public var muted: Bool
+    public var pinned: Bool
+    public var hidden: Bool
+    /// The user's own answer to "leave this app alone"; nil follows the
+    /// default for its kind of app (`ExclusionPolicy`).
+    public var excluded: Bool?
+
+    public init(
+        volume: Float = 1, muted: Bool = false, pinned: Bool = false, hidden: Bool = false, excluded: Bool? = nil
+    ) {
+        self.volume = volume
+        self.muted = muted
+        self.pinned = pinned
+        self.hidden = hidden
+        self.excluded = excluded
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case volume, muted, pinned, hidden, excluded
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        volume = try container.decodeIfPresent(Float.self, forKey: .volume) ?? 1
+        muted = try container.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+        pinned = try container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        hidden = try container.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+        excluded = try container.decodeIfPresent(Bool.self, forKey: .excluded)
+    }
+
+    /// True when these settings say nothing an app would not have anyway.
+    public var isDefault: Bool { self == AppSettings() }
+
+    /// Whether the strip changes what the app sounds like.
+    public var changesSound: Bool { muted || volume != 1 }
+}
+
 /// Everything the user has chosen. Small on purpose: it is written whole.
 public struct Config: Codable, Sendable, Equatable {
     public struct SoftwareVolume: Codable, Sendable, Equatable {
@@ -13,22 +54,32 @@ public struct Config: Codable, Sendable, Equatable {
         }
     }
 
-    public static let current = 1
+    public static let current = 2
 
     public var version: Int
     /// Software volume per output device that has no hardware volume.
     public var softwareVolume: [DeviceUID: SoftwareVolume]
     /// Whether the keyboard volume keys drive software volume.
     public var superVolumeKeysEnabled: Bool
+    /// Per-app settings by bundle identifier. Since version 2.
+    public var apps: [String: AppSettings]
 
     public init() {
         version = Self.current
         softwareVolume = [:]
         superVolumeKeysEnabled = true
+        apps = [:]
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, softwareVolume, superVolumeKeysEnabled
+        case version, softwareVolume, superVolumeKeysEnabled, apps
+    }
+
+    private struct AnyKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
     }
 
     public init(from decoder: Decoder) throws {
@@ -36,11 +87,26 @@ public struct Config: Codable, Sendable, Equatable {
         version = try container.decode(Int.self, forKey: .version)
         softwareVolume = try container.decodeIfPresent([DeviceUID: SoftwareVolume].self, forKey: .softwareVolume) ?? [:]
         superVolumeKeysEnabled = try container.decodeIfPresent(Bool.self, forKey: .superVolumeKeysEnabled) ?? true
+        // One app's entry that cannot be read costs that entry, not the file.
+        var decoded: [String: AppSettings] = [:]
+        if let entries = try? container.nestedContainer(keyedBy: AnyKey.self, forKey: .apps) {
+            for key in entries.allKeys {
+                decoded[key.stringValue] = try? entries.decode(AppSettings.self, forKey: key)
+            }
+        }
+        apps = decoded
     }
 
     /// Values a hand-edited or damaged file could carry, brought back in range.
+    /// A file of an older version comes out as the current one.
     func sanitized() -> Config {
         var copy = self
+        copy.version = Self.current
+        copy.apps = apps.reduce(into: [:]) { result, entry in
+            var settings = entry.value
+            settings.volume = settings.volume.isFinite ? min(BoostMapping.maximum, max(0, settings.volume)) : 1
+            if !entry.key.isEmpty, !settings.isDefault { result[entry.key] = settings }
+        }
         copy.softwareVolume = softwareVolume.mapValues { entry in
             SoftwareVolume(level: entry.level.isFinite ? min(1, max(0, entry.level)) : 1, muted: entry.muted)
         }

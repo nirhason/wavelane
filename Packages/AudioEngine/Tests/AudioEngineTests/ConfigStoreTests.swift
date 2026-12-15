@@ -89,4 +89,67 @@ import Testing
         #expect(ConfigStore(directory: directory).load() == Config())
         #expect(try backups(in: directory).isEmpty)
     }
+
+    // MARK: Per-app settings (version 2)
+
+    @Test func aVersionOneFileLoadsWithNoAppsAndBecomesCurrent() throws {
+        let directory = try makeDirectory()
+        let json = #"""
+        {"version": 1, "superVolumeKeysEnabled": false,
+         "softwareVolume": {"DELL-1": {"level": 0.4, "muted": true}}}
+        """#
+        try Data(json.utf8).write(to: directory.appendingPathComponent("config.json"))
+        let config = ConfigStore(directory: directory).load()
+        #expect(config.apps.isEmpty)
+        #expect(config.version == 2)
+        #expect(Config.current == 2)
+        #expect(config.softwareVolume["DELL-1"] == .init(level: 0.4, muted: true))
+        #expect(!config.superVolumeKeysEnabled)
+        #expect(try backups(in: directory).isEmpty)
+    }
+
+    @Test func appSettingsRoundTrip() throws {
+        let store = ConfigStore(directory: try makeDirectory())
+        var config = sample()
+        config.apps["com.apple.Music"] = AppSettings(volume: 2.5, muted: true, pinned: true, hidden: false, excluded: nil)
+        config.apps["us.zoom.xos"] = AppSettings(excluded: false)
+        try store.save(config)
+        #expect(store.load() == config)
+    }
+
+    @Test func anAppVolumeOutOfRangeIsBroughtBack() throws {
+        let directory = try makeDirectory()
+        let json = #"""
+        {"version": 2, "apps": {"loud": {"volume": 9}, "negative": {"volume": -1, "muted": true},
+                                "partial": {"pinned": true}}}
+        """#
+        try Data(json.utf8).write(to: directory.appendingPathComponent("config.json"))
+        let config = ConfigStore(directory: directory).load()
+        #expect(config.apps["loud"]?.volume == 4)
+        #expect(config.apps["negative"] == AppSettings(volume: 0, muted: true))
+        #expect(config.apps["partial"] == AppSettings(pinned: true))
+    }
+
+    @Test func settingsThatSayNothingAreNotKept() throws {
+        let store = ConfigStore(directory: try makeDirectory())
+        var config = Config()
+        config.apps["com.apple.Music"] = AppSettings()
+        config.apps[""] = AppSettings(volume: 0.5)
+        try store.save(config)
+        #expect(store.load().apps.isEmpty)
+    }
+
+    @Test func aDamagedAppEntryDoesNotCostTheRest() throws {
+        let directory = try makeDirectory()
+        let json = #"""
+        {"version": 2, "softwareVolume": {"DELL-1": {"level": 0.4, "muted": false}},
+         "apps": {"broken": {"volume": "loud"}, "fine": {"volume": 0.5}}}
+        """#
+        try Data(json.utf8).write(to: directory.appendingPathComponent("config.json"))
+        let config = ConfigStore(directory: directory).load()
+        #expect(config.softwareVolume["DELL-1"] == .init(level: 0.4, muted: false))
+        #expect(config.apps["fine"] == AppSettings(volume: 0.5))
+        #expect(config.apps["broken"] == nil)
+        #expect(try backups(in: directory).isEmpty)
+    }
 }
