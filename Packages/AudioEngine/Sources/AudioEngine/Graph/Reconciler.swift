@@ -46,12 +46,26 @@ actor Reconciler {
         return wanted[identity] != nil ? .recovering : .inactive
     }
 
+    /// Order matters wherever an app passes between its own strip and the
+    /// output's session (which mutes and re-renders everything else on a
+    /// device with software volume). The rule is overlap, never a gap: for an
+    /// instant the app may be rendered twice at the output's level, but it is
+    /// never let through untouched, at full level.
+    ///
+    /// 1. A session being replaced (same subject, new device or rate) stops.
+    /// 2. New sessions are built, strips before output sessions.
+    /// 3. Running sessions get their new gain and process list; here an
+    ///    output's tap lets go of an app whose strip now runs, or takes back
+    ///    an app whose strip is about to go.
+    /// 4. Sessions that are no longer wanted stop.
     @discardableResult
     func reconcile(_ desired: [SessionSpec]) async -> [BuildFailure] {
-        let previous = wanted
         wanted = Dictionary(desired.map { ($0.identity, $0) }, uniquingKeysWith: { _, latest in latest })
+        let subjects = Set(desired.map(\.subject))
         for identity in order where wanted[identity] == nil {
-            await stopSession(identity)
+            if let session = live[identity], subjects.contains(session.spec.subject) {
+                await stopSession(identity)
+            }
         }
         // An identity that is no longer wanted gets a fresh start if it
         // comes back (the device was unplugged, or set to full level).
@@ -60,13 +74,18 @@ actor Reconciler {
         nextAttempt = nextAttempt.filter { wanted[$0.key] != nil }
 
         var result: [BuildFailure] = []
-        for spec in desired {
+        let strips = desired.filter { $0.kind != .deviceVolume }
+        let outputs = desired.filter { $0.kind == .deviceVolume }
+        for spec in strips + outputs {
             let identity = spec.identity
-            if let session = live[identity] {
-                if previous[identity] != spec { session.setGain(spec.gain) }
-            } else if quarantined[identity] == nil, attemptIsDue(identity), let failure = await build(spec) {
+            if live[identity] == nil, quarantined[identity] == nil, attemptIsDue(identity),
+               let failure = await build(spec) {
                 result.append(failure)
             }
+        }
+        syncLive()
+        for identity in order where wanted[identity] == nil {
+            await stopSession(identity)
         }
         return result
     }
@@ -80,6 +99,7 @@ actor Reconciler {
         await stopSession(identity)
         let failure = await build(spec)
         if failure == nil { quarantined[identity] = nil }
+        syncLive()
         return failure
     }
 
@@ -121,9 +141,39 @@ actor Reconciler {
         return now() >= due
     }
 
+    /// What a session should be right now. An output's tap may only leave
+    /// out the apps whose own strip is really running: an app whose strip
+    /// failed to start, or was stopped, stays in the output's tap, or it
+    /// would play at full level on an output the user turned down.
+    private func effective(_ spec: SessionSpec) -> SessionSpec {
+        guard spec.kind == .deviceVolume, !spec.processes.isEmpty else { return spec }
+        let unrendered = Set(
+            wanted.values
+                .filter { $0.kind == .app && $0.deviceUID == spec.deviceUID && live[$0.identity] == nil }
+                .flatMap(\.processes)
+        )
+        var copy = spec
+        copy.processes.removeAll(where: unrendered.contains)
+        return copy
+    }
+
+    /// Brings the gain and the process list of every running session up to
+    /// date. Never a rebuild.
+    private func syncLive() {
+        for identity in order {
+            guard let session = live[identity], let spec = wanted[identity] else { continue }
+            let target = effective(spec)
+            let current = session.spec
+            if current.gain != target.gain { session.setGain(target.gain) }
+            if current.processes != target.processes { session.setProcesses(target.processes) }
+        }
+    }
+
     private func stopSession(_ identity: String) async {
         guard let session = live.removeValue(forKey: identity) else { return }
         order.removeAll { $0 == identity }
+        // An output takes an app back before the app's strip goes quiet.
+        syncLive()
         await session.stop()
         Log.sessions.notice("stopped \(Log.name(ofSession: identity), privacy: .public)")
     }
@@ -131,7 +181,7 @@ actor Reconciler {
     private func build(_ spec: SessionSpec) async -> BuildFailure? {
         let identity = spec.identity
         do {
-            let session = try await builder.makeSession(spec)
+            let session = try await builder.makeSession(effective(spec))
             live[identity] = session
             order.append(identity)
             failures[identity] = nil

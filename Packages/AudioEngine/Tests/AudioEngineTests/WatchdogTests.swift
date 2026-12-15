@@ -11,6 +11,16 @@ import Testing
     /// Where other apps are playing while `audioRunning` is set.
     let audioDevices = Devices(["dell"])
 
+    /// Which processes are playing, and where, besides "some other app".
+    let playing = Playing()
+
+    final class Playing: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: [Int32: Set<DeviceUID>] = [:]
+        var all: [Int32: Set<DeviceUID>] { lock.withLock { value } }
+        func set(_ newValue: [Int32: Set<DeviceUID>]) { lock.withLock { value = newValue } }
+    }
+
     final class Devices: @unchecked Sendable {
         private let lock = NSLock()
         private var value: Set<DeviceUID>
@@ -40,13 +50,20 @@ import Testing
     }
 
     private func make(
+        _ specs: [SessionSpec] = [deviceVolumeSpec()],
         policy: @escaping @Sendable (WatchdogObservation) -> WatchdogAction = testPolicy
     ) async -> (Reconciler, Watchdog) {
         let reconciler = Reconciler(builder: builder, now: { [clock] in clock.now })
-        await reconciler.reconcile([deviceVolumeSpec()])
+        await reconciler.reconcile(specs)
         let watchdog = Watchdog(
             reconciler: reconciler,
-            audioDevices: { [audioRunning, audioDevices] in audioRunning.isSet ? audioDevices.all : [] },
+            facts: { [audioRunning, audioDevices, playing] in
+                guard audioRunning.isSet else { return PlaybackFacts(playing: [:]) }
+                var facts = playing.all
+                // "Some other app" playing to each of the devices.
+                facts[9_999] = audioDevices.all
+                return PlaybackFacts(playing: facts)
+            },
             now: { [clock] in clock.now },
             policy: policy
         )
@@ -167,5 +184,81 @@ import Testing
         let rebuiltAt = await silence(watchdog, from: 1, through: 140, sound: [100])
         // Without the sound at 100 the third rebuild would wait until 186.
         #expect(rebuiltAt == [6, 66, 126])
+    }
+
+    // MARK: What each kind of session should be hearing
+
+    @Test func anOutputSessionExpectsAudioFromAnyAppItStillTaps() {
+        let facts = PlaybackFacts(playing: [10: ["dell"], 20: ["builtin"]])
+        #expect(facts.audioExpected(for: deviceVolumeSpec("dell")))
+        #expect(!facts.audioExpected(for: deviceVolumeSpec("dell", leavingOut: [10])))
+        #expect(facts.audioExpected(for: deviceVolumeSpec("builtin", leavingOut: [10])))
+        #expect(!PlaybackFacts(playing: [:]).audioExpected(for: deviceVolumeSpec("dell")))
+    }
+
+    @Test func anAppStripExpectsAudioOnlyWhileItsAppPlays() {
+        let facts = PlaybackFacts(playing: [11: ["dell"]])
+        #expect(facts.audioExpected(for: appSpec(processes: [10, 11])))
+        #expect(!facts.audioExpected(for: appSpec(processes: [10])))
+    }
+
+    @Test func aMeterSessionIsNeverExpectedToHearAnything() {
+        #expect(!PlaybackFacts(playing: [10: ["dell"]]).audioExpected(for: meterSpec(processes: [10])))
+    }
+
+    @Test func factsLeaveOutProcessesThatAreNotPlayingAndOurOwn() {
+        let facts = PlaybackFacts(processes: [
+            audioProcess(1, "own", playing: true, devices: ["dell"]),
+            audioProcess(10, "a", playing: true, devices: ["dell"]),
+            audioProcess(11, "b", playing: false, devices: ["dell"]),
+        ], ownPID: 1)
+        #expect(facts.playing == [10: ["dell"]])
+    }
+
+    /// The app is quiet: its strip makes no callbacks, and that is healthy,
+    /// whatever else is playing to the same device.
+    @Test func anIdleAppStripIsNotAStall() async {
+        let (_, watchdog) = await make([appSpec(processes: [10])])
+        await watchdog.tick()
+        for _ in 1...6 {
+            clock.advance(by: .seconds(1))
+            await watchdog.tick()
+        }
+        #expect(builder.makeCount == 1)
+    }
+
+    @Test func aStalledStripOfAPlayingAppIsRebuilt() async {
+        playing.set([10: ["dell"]])
+        let (_, watchdog) = await make([appSpec(processes: [10])])
+        await watchdog.tick()
+        clock.advance(by: .seconds(2))
+        await watchdog.tick()
+        #expect(builder.makeCount == 2)
+    }
+
+    @Test func aSilentMeterSessionIsNeverRebuilt() async {
+        playing.set([10: ["dell"]])
+        let (_, watchdog) = await make([meterSpec(processes: [10])])
+        await watchdog.tick()
+        for _ in 1...6 {
+            clock.advance(by: .seconds(2))
+            await watchdog.tick()
+        }
+        #expect(builder.makeCount == 1)
+    }
+
+    /// Everything that plays to the output has a strip of its own, so the
+    /// output's own tap hears nothing, and rightly.
+    @Test func anOutputWhoseOnlyAudioIsStrippedIsNotAStall() async {
+        audioRunning.set(true)
+        audioDevices.set([])
+        playing.set([10: ["dell"]])
+        let (_, watchdog) = await make([appSpec(processes: [10]), deviceVolumeSpec(leavingOut: [10])])
+        for count in 1...6 {
+            builder.sessions[0].report(callbacks: UInt64(count), inputPeak: 0.2)
+            clock.advance(by: .seconds(1))
+            await watchdog.tick()
+        }
+        #expect(builder.makeCount == 2)
     }
 }

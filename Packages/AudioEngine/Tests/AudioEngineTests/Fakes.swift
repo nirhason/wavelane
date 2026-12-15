@@ -15,6 +15,15 @@ final class FakeClock: @unchecked Sendable {
     }
 }
 
+/// What the fake sessions were asked to do, in order, across all of them.
+final class SessionEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String] = []
+    var all: [String] { lock.withLock { entries } }
+    func add(_ entry: String) { lock.withLock { entries.append(entry) } }
+    func clear() { lock.withLock { entries.removeAll() } }
+}
+
 final class FakeSession: RunningSession, @unchecked Sendable {
     private let lock = NSLock()
     private var current: SessionSpec
@@ -27,7 +36,12 @@ final class FakeSession: RunningSession, @unchecked Sendable {
     private var fakeMeter = MeterLevel.silent
     private var meterReads = 0
 
-    init(spec: SessionSpec) { current = spec }
+    private let events: SessionEvents?
+
+    init(spec: SessionSpec, events: SessionEvents? = nil) {
+        current = spec
+        self.events = events
+    }
 
     /// Every list handed to `setProcesses`, oldest first.
     var setProcessesCalls: [[Int32]] { lock.withLock { processLists } }
@@ -38,6 +52,7 @@ final class FakeSession: RunningSession, @unchecked Sendable {
 
     func setProcesses(_ processes: [Int32]) {
         lock.withLock { current.processes = processes; processLists.append(processes) }
+        events?.add("processes \(current.subject) \(processes)")
     }
 
     func meter() -> MeterLevel {
@@ -68,6 +83,7 @@ final class FakeSession: RunningSession, @unchecked Sendable {
 
     func stop() async {
         lock.withLock { stops += 1 }
+        events?.add("stop \(current.subject)")
     }
 
     func abandon() {
@@ -80,6 +96,11 @@ final class FakeSessionBuilder: SessionBuilding, @unchecked Sendable {
     private var made: [FakeSession] = []
     private var attempts = 0
     private var error: (any Error)?
+    private var failingKinds: Set<SessionSpec.Kind> = []
+    let events = SessionEvents()
+
+    /// Builds of these kinds fail, whatever `failWith` says.
+    func fail(kinds: Set<SessionSpec.Kind>) { lock.withLock { failingKinds = kinds } }
 
     /// Sessions built successfully, oldest first.
     var sessions: [FakeSession] { lock.withLock { made } }
@@ -94,15 +115,29 @@ final class FakeSessionBuilder: SessionBuilding, @unchecked Sendable {
         try lock.withLock {
             attempts += 1
             if let error { throw error }
-            let session = FakeSession(spec: spec)
+            if failingKinds.contains(spec.kind) { throw HALError(operation: "fake build", status: -1) }
+            let session = FakeSession(spec: spec, events: events)
             made.append(session)
+            events.add("start \(spec.subject) \(spec.processes)")
             return session
         }
     }
 }
 
-func deviceVolumeSpec(_ uid: DeviceUID = "dell", rate: Double = 48_000, gain: Float = 0.5) -> SessionSpec {
-    SessionSpec(kind: .deviceVolume, deviceUID: uid, sampleRate: rate, gain: gain)
+func deviceVolumeSpec(
+    _ uid: DeviceUID = "dell", rate: Double = 48_000, gain: Float = 0.5, leavingOut processes: [Int32] = []
+) -> SessionSpec {
+    SessionSpec(kind: .deviceVolume, deviceUID: uid, sampleRate: rate, gain: gain, processes: processes)
+}
+
+func appSpec(
+    _ appID: String = "music", on uid: DeviceUID = "dell", gain: Float = 0.5, processes: [Int32] = [10]
+) -> SessionSpec {
+    SessionSpec(kind: .app, deviceUID: uid, sampleRate: 48_000, gain: gain, appID: appID, processes: processes)
+}
+
+func meterSpec(_ appID: String = "music", on uid: DeviceUID = "dell", processes: [Int32] = [10]) -> SessionSpec {
+    SessionSpec(kind: .meter, deviceUID: uid, sampleRate: 48_000, gain: 0, appID: appID, processes: processes)
 }
 
 /// A HAL the test scripts. Three devices: built-in speakers with hardware
@@ -174,10 +209,18 @@ final class FakeHAL: HALClient, @unchecked Sendable {
                 result.hardwareInputLevel = levels["input:\(device.uid)"] ?? 0.5
                 result.hardwareInputMuted = mutes["input:\(device.uid)"] ?? false
             }
+            // "Another app is playing" is, as on the real system, a process
+            // that plays: one with no identity, so it is nobody's row.
             result.processes = processes
-            result.devicesWithOtherOutput = processes
+            if !otherAudio.isEmpty {
+                result.processes.append(AudioProcess(
+                    pid: 9_999, bundleID: "", name: "", isApp: false, isPlaying: true,
+                    outputDevices: otherAudio, owner: nil
+                ))
+            }
+            result.devicesWithOtherOutput = result.processes
                 .filter(\.isPlaying)
-                .reduce(into: otherAudio) { $0.formUnion($1.outputDevices) }
+                .reduce(into: []) { $0.formUnion($1.outputDevices) }
             return result
         }
     }

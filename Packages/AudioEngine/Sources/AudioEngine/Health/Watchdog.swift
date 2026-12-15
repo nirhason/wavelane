@@ -1,3 +1,39 @@
+/// Who is playing, and where: what the watchdog needs to tell a session that
+/// is rightly idle from one that has stopped working.
+struct PlaybackFacts: Sendable, Equatable {
+    /// Every process that is playing now, this app's own left out, with the
+    /// devices it plays to.
+    var playing: [Int32: Set<DeviceUID>]
+
+    init(playing: [Int32: Set<DeviceUID>]) {
+        self.playing = playing
+    }
+
+    init(processes: [AudioProcess], ownPID: Int32) {
+        playing = processes.reduce(into: [:]) { result, process in
+            if process.isPlaying, process.pid != ownPID { result[process.pid] = process.outputDevices }
+        }
+    }
+
+    /// Whether this session should be receiving audio right now.
+    func audioExpected(for spec: SessionSpec) -> Bool {
+        switch spec.kind {
+        case .deviceVolume:
+            // Only audio headed for this session's own device counts, and
+            // only from apps it still taps: the ones with a strip of their
+            // own were taken out of its tap.
+            let leftOut = Set(spec.processes)
+            return playing.contains { !leftOut.contains($0.key) && $0.value.contains(spec.deviceUID) }
+        case .app:
+            return spec.processes.contains { playing[$0] != nil }
+        case .meter:
+            // It only listens. If it hears nothing the meter shows nothing;
+            // rebuilding it could not make anything better.
+            return false
+        }
+    }
+}
+
 /// Checks every running session twice a second and applies the policy.
 /// It only observes and asks the reconciler to act; the thresholds live in
 /// `WatchdogPolicy`.
@@ -9,7 +45,7 @@ actor Watchdog {
     }
 
     private let reconciler: Reconciler
-    private let audioDevices: @Sendable () -> Set<DeviceUID>
+    private let facts: @Sendable () -> PlaybackFacts
     /// The identities the latest `tick()` rebuilt.
     private(set) var rebuiltInLastTick: [String] = []
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -22,12 +58,12 @@ actor Watchdog {
 
     init(
         reconciler: Reconciler,
-        audioDevices: @escaping @Sendable () -> Set<DeviceUID>,
+        facts: @escaping @Sendable () -> PlaybackFacts,
         now: @escaping @Sendable () -> ContinuousClock.Instant,
         policy: @escaping @Sendable (WatchdogObservation) -> WatchdogAction = WatchdogPolicy.action(for:)
     ) {
         self.reconciler = reconciler
-        self.audioDevices = audioDevices
+        self.facts = facts
         self.now = now
         self.policy = policy
     }
@@ -44,7 +80,7 @@ actor Watchdog {
             return [:]
         }
         let moment = now()
-        let playing = audioDevices()
+        let playback = facts()
         let identities = Set(sessions.map(\.spec.identity))
         tracks = tracks.filter { identities.contains($0.key) }
         sinceSound = sinceSound.filter { identities.contains($0.key) }
@@ -52,9 +88,8 @@ actor Watchdog {
 
         for session in sessions {
             let identity = session.spec.identity
-            // Only audio headed for this session's own device counts: a
-            // session on an idle device is idle, whatever plays elsewhere.
-            let audioExpected = playing.contains(session.spec.deviceUID)
+            // A session with nothing to hear is idle, whatever plays elsewhere.
+            let audioExpected = playback.audioExpected(for: session.spec)
             let health = session.health()
             observed[identity] = health
             var track = tracks[identity] ?? Track(callbacks: health.callbacks, lastAdvance: moment, lastSound: moment)

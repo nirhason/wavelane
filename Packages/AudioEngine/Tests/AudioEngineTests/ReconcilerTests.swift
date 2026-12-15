@@ -205,4 +205,98 @@ import Testing
         #expect(await reconciler.running.isEmpty)
         #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .inactive)
     }
+
+    // MARK: App strips
+
+    @Test func aNewHelperJoinsTheRunningStripWithoutARebuild() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([appSpec(processes: [10])])
+        await reconciler.reconcile([appSpec(processes: [10, 11])])
+        #expect(builder.makeCount == 1)
+        #expect(builder.sessions[0].setProcessesCalls == [[10, 11]])
+        #expect(builder.sessions[0].setGainCalls.isEmpty)
+        #expect(builder.sessions[0].stopCount == 0)
+        #expect(await reconciler.running.first?.spec.processes == [10, 11])
+    }
+
+    @Test func aGainAndAProcessChangeTogetherAreBothApplied() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([appSpec(gain: 0.5, processes: [10])])
+        await reconciler.reconcile([appSpec(gain: 0.25, processes: [11])])
+        #expect(builder.makeCount == 1)
+        #expect(builder.sessions[0].setGainCalls == [0.25])
+        #expect(builder.sessions[0].setProcessesCalls == [[11]])
+    }
+
+    /// Overlap, never a gap: for an instant the app may be rendered twice at
+    /// the output's quiet level, but it is never let through at full level.
+    @Test func aStripIsRunningBeforeTheOutputLetsGoOfItsApp() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([deviceVolumeSpec()])
+        builder.events.clear()
+        // Whatever order the plan lists them in.
+        await reconciler.reconcile([deviceVolumeSpec(leavingOut: [10]), appSpec()])
+        #expect(builder.events.all == ["start app:music [10]", "processes deviceVolume:dell [10]"])
+    }
+
+    @Test func theOutputTakesAnAppBackBeforeItsStripStops() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([appSpec(), deviceVolumeSpec(leavingOut: [10])])
+        builder.events.clear()
+        await reconciler.reconcile([deviceVolumeSpec()])
+        #expect(builder.events.all == ["processes deviceVolume:dell []", "stop app:music"])
+    }
+
+    /// An app whose strip is not running would otherwise be let through at
+    /// full level on an output the user has turned down.
+    @Test func aStripThatCouldNotStartStaysInTheOutputsTap() async {
+        let reconciler = makeReconciler()
+        builder.fail(kinds: [.app])
+        await reconciler.reconcile([appSpec(), deviceVolumeSpec(leavingOut: [10])])
+        #expect(await reconciler.running.map(\.spec.kind) == [.deviceVolume])
+        #expect(await reconciler.running.first?.spec.processes == [])
+
+        // Once the strip does start, the output lets go.
+        builder.fail(kinds: [])
+        clock.advance(by: .seconds(2))
+        await reconciler.reconcile([appSpec(), deviceVolumeSpec(leavingOut: [10])])
+        #expect(await reconciler.running.map(\.spec.kind) == [.deviceVolume, .app])
+        #expect(await reconciler.running.first?.spec.processes == [10])
+    }
+
+    @Test func aQuarantinedStripGoesBackIntoTheOutputsTap() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([appSpec(), deviceVolumeSpec(leavingOut: [10])])
+        builder.events.clear()
+        await reconciler.quarantine(identity: appSpec().identity, reason: "test")
+        #expect(builder.events.all == ["processes deviceVolume:dell []", "stop app:music"])
+    }
+
+    @Test func aFailedRebuildOfAStripGoesBackIntoTheOutputsTap() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([appSpec(), deviceVolumeSpec(leavingOut: [10])])
+        builder.fail(kinds: [.app])
+        await reconciler.rebuild(identity: appSpec().identity)
+        #expect(await reconciler.running.map(\.spec.processes) == [[]])
+    }
+
+    /// The same app on another device is the same app: the old strip has to
+    /// be gone first, or the app would be tapped, and heard, twice.
+    @Test func aStripThatMovesDeviceStopsBeforeItsReplacementStarts() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([appSpec(on: "dell")])
+        builder.events.clear()
+        await reconciler.reconcile([appSpec(on: "builtin")])
+        #expect(builder.events.all == ["stop app:music", "start app:music [10]"])
+        #expect(await reconciler.running.map(\.spec.deviceUID) == ["builtin"])
+    }
+
+    @Test func aMeterAndAStripOfOneAppAreDifferentSessions() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([meterSpec()])
+        await reconciler.reconcile([appSpec()])
+        #expect(builder.makeCount == 2)
+        #expect(builder.sessions[0].stopCount == 1)
+        #expect(await reconciler.running.map(\.spec.kind) == [.app])
+    }
 }

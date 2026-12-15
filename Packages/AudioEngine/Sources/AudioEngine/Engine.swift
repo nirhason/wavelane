@@ -132,7 +132,7 @@ public actor Engine {
         self.reconciler = reconciler
         watchdog = Watchdog(
             reconciler: reconciler,
-            audioDevices: { (try? hal.snapshot().devicesWithOtherOutput) ?? [] },
+            facts: { PlaybackFacts(processes: (try? hal.snapshot().processes) ?? [], ownPID: getpid()) },
             now: now
         )
     }
