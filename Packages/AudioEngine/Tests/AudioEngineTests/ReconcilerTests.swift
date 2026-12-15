@@ -38,10 +38,15 @@ import Testing
         #expect(builder.sessions[0].stopCount == 0)
     }
 
-    @Test func identityChangeStopsOldThenBuildsNew() async {
+    /// A new rate or device makes a new session. The old one keeps working
+    /// until the new one runs: stopped first, everything it turned down
+    /// would play at full level for as long as the new one takes to start.
+    @Test func anIdentityChangeBuildsTheNewSessionBeforeStoppingTheOld() async {
         let reconciler = makeReconciler()
         await reconciler.reconcile([deviceVolumeSpec(rate: 48_000)])
+        builder.events.clear()
         await reconciler.reconcile([deviceVolumeSpec(rate: 44_100)])
+        #expect(builder.events.all == ["start deviceVolume:dell []", "stop deviceVolume:dell"])
         #expect(builder.makeCount == 2)
         #expect(builder.sessions[0].stopCount == 1)
         #expect(builder.sessions[1].stopCount == 0)
@@ -121,14 +126,28 @@ import Testing
         #expect(await reconciler.running.isEmpty)
     }
 
-    @Test func rebuildStopsThenBuildsTheSameSpecWithItsLatestGain() async {
+    @Test func rebuildBuildsTheSameSpecWithItsLatestGainThenStopsTheOldSession() async {
         let reconciler = makeReconciler()
         await reconciler.reconcile([deviceVolumeSpec(gain: 0.5)])
         await reconciler.reconcile([deviceVolumeSpec(gain: 0.25)])
+        builder.events.clear()
         await reconciler.rebuild(identity: deviceVolumeSpec().identity)
+        #expect(builder.events.all == ["start deviceVolume:dell []", "stop deviceVolume:dell"])
         #expect(builder.makeCount == 2)
         #expect(builder.sessions[0].stopCount == 1)
         #expect(builder.sessions[1].spec.gain == 0.25)
+        #expect(await reconciler.running.count == 1)
+    }
+
+    /// The session was judged broken; it must not be left running beside
+    /// nothing, holding its tap and muting what it no longer renders.
+    @Test func aFailedRebuildStillStopsTheBrokenSession() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([deviceVolumeSpec()])
+        builder.failWith(HALError(operation: "test", status: -1))
+        await reconciler.rebuild(identity: deviceVolumeSpec().identity)
+        #expect(builder.sessions[0].stopCount == 1)
+        #expect(await reconciler.running.isEmpty)
     }
 
     @Test func successfulManualRebuildClearsQuarantine() async {
@@ -280,15 +299,51 @@ import Testing
         #expect(await reconciler.running.map(\.spec.processes) == [[]])
     }
 
-    /// The same app on another device is the same app: the old strip has to
-    /// be gone first, or the app would be tapped, and heard, twice.
-    @Test func aStripThatMovesDeviceStopsBeforeItsReplacementStarts() async {
+    /// The old strip goes only once the new one runs. For an instant the
+    /// app may be heard on both outputs; stopped first, a muted app would
+    /// be heard at full level until its new strip had started.
+    @Test func aStripThatMovesDeviceIsReplacedWithoutLettingTheAppThrough() async {
         let reconciler = makeReconciler()
         await reconciler.reconcile([appSpec(on: "dell")])
         builder.events.clear()
         await reconciler.reconcile([appSpec(on: "builtin")])
-        #expect(builder.events.all == ["stop app:music", "start app:music [10]"])
+        #expect(builder.events.all == ["start app:music [10]", "stop app:music"])
         #expect(await reconciler.running.map(\.spec.deviceUID) == ["builtin"])
+    }
+
+    /// With several strips to build, each app is doubled only for as long as
+    /// its own strip takes, not until the last of them is up.
+    @Test func theOutputLetsGoOfEachAppAsSoonAsItsStripRuns() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([deviceVolumeSpec()])
+        builder.events.clear()
+        await reconciler.reconcile([
+            appSpec("a", processes: [10]), appSpec("b", processes: [20]), deviceVolumeSpec(leavingOut: [10, 20]),
+        ])
+        #expect(builder.events.all == [
+            "start app:a [10]", "processes deviceVolume:dell [10]",
+            "start app:b [20]", "processes deviceVolume:dell [10, 20]",
+        ])
+    }
+
+    /// Whichever of the two was built first.
+    @Test func aNewHelperIsTakenByTheStripBeforeTheOutputLetsGoOfIt() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([deviceVolumeSpec()])
+        await reconciler.reconcile([appSpec(), deviceVolumeSpec(leavingOut: [10])])
+        builder.events.clear()
+        await reconciler.reconcile([appSpec(processes: [10, 11]), deviceVolumeSpec(leavingOut: [10, 11])])
+        #expect(builder.events.all == ["processes app:music [10, 11]", "processes deviceVolume:dell [10, 11]"])
+    }
+
+    /// While a strip is being rebuilt its app stays where it is: the output
+    /// takes it back only if the rebuild fails.
+    @Test func rebuildingAStripDoesNotPassItsAppBackAndForth() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([appSpec(), deviceVolumeSpec(leavingOut: [10])])
+        builder.events.clear()
+        await reconciler.rebuild(identity: appSpec().identity)
+        #expect(builder.events.all == ["start app:music [10]", "stop app:music"])
     }
 
     @Test func aMeterAndAStripOfOneAppAreDifferentSessions() async {

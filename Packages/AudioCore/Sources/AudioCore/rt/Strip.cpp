@@ -62,23 +62,34 @@ inline void LowerFloor(std::atomic<float> &floor, float value) SC_REALTIME {
     }
 }
 
-// The sample an output channel takes from this input frame, with NaN and Inf
-// replaced by silence. A mono input feeds every output channel; otherwise
-// channel c takes input channel c, and an output with more channels than the
-// input (stereo into surround) gets silence in the rest.
-inline float InputSample(const float *in, uint32_t in_channels, uint32_t frame,
-                         uint32_t channel, uint32_t &guard_hits) SC_REALTIME {
-    if (in_channels == 1) {
-        channel = 0;
-    } else if (channel >= in_channels) {
-        return 0.0f;
-    }
-    const float sample = in[frame * in_channels + channel];
+// One input sample, with NaN and Inf replaced by silence.
+inline float CleanSample(const float *in, uint32_t index, uint32_t &guard_hits) SC_REALTIME {
+    const float sample = in[index];
     if (IsNotFinite(sample)) {
         ++guard_hits;
         return 0.0f;
     }
     return sample;
+}
+
+// The sample an output channel takes from this input frame. A mono input
+// feeds every output channel. A one-channel output gets the average of the
+// first two input channels, so that neither side of a stereo sound is lost.
+// Otherwise channel c takes input channel c, and an output with more
+// channels than the input (stereo into surround) gets silence in the rest.
+inline float InputSample(const float *in, uint32_t in_channels, uint32_t out_channels,
+                         uint32_t frame, uint32_t channel, uint32_t &guard_hits) SC_REALTIME {
+    const uint32_t base = frame * in_channels;
+    if (in_channels == 1) {
+        return CleanSample(in, base, guard_hits);
+    }
+    if (out_channels == 1) {
+        return 0.5f * (CleanSample(in, base, guard_hits) + CleanSample(in, base + 1, guard_hits));
+    }
+    if (channel >= in_channels) {
+        return 0.0f;
+    }
+    return CleanSample(in, base + channel, guard_hits);
 }
 
 // Counts and meters a cycle that has nothing to render to.
@@ -89,7 +100,7 @@ void MeterInput(sc_strip *strip, const float *in, uint32_t in_channels,
     if (in != nullptr && in_channels > 0) {
         for (uint32_t frame = 0; frame < frames; ++frame) {
             for (uint32_t channel = 0; channel < in_channels; ++channel) {
-                const float magnitude = Magnitude(InputSample(in, in_channels, frame, channel, guard_hits));
+                const float magnitude = Magnitude(InputSample(in, in_channels, in_channels, frame, channel, guard_hits));
                 if (magnitude > peak) {
                     peak = magnitude;
                 }
@@ -186,7 +197,7 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
                 uint32_t ignored = 0;
                 for (uint32_t channel = 0; channel < out_channels; ++channel) {
                     const float magnitude =
-                        Magnitude(InputSample(in, in_channels, frame, channel, ignored)) * gain;
+                        Magnitude(InputSample(in, in_channels, out_channels, frame, channel, ignored)) * gain;
                     if (magnitude > frame_peak) {
                         frame_peak = magnitude;
                     }
@@ -219,7 +230,7 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
         for (uint32_t channel = 0; channel < out_channels; ++channel) {
             float sample = 0.0f;
             if (has_input) {
-                sample = InputSample(in, in_channels, frame, channel, guard_hits);
+                sample = InputSample(in, in_channels, out_channels, frame, channel, guard_hits);
                 const float magnitude = Magnitude(sample);
                 if (magnitude > input_peak) {
                     input_peak = magnitude;

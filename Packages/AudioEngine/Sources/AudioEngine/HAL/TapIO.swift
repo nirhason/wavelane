@@ -70,6 +70,17 @@ final class TapIO: @unchecked Sendable {
                 uid: "\(name).\(UUID().uuidString)", name: name, outputDeviceUID: outputDeviceUID, tapUUID: tap.uuid
             )
             try Self.check(AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregateID), "create aggregate")
+            // The audio callback reads the first input stream and takes it
+            // for the tap. An output device that brings inputs of its own
+            // would put a microphone there, to be played through the
+            // speakers: refuse to run rather than find out (spike 14).
+            let inputStreams = (try? AudioObject.getArray(
+                aggregateID, AudioObject.address(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput),
+                of: AudioObjectID.self
+            )) ?? []
+            guard inputStreams.count <= 1 else {
+                throw SessionError.unsupportedFormat("\(inputStreams.count) input streams where only the tap belongs")
+            }
             guard let strip = sc_strip_create(sampleRate) else {
                 throw SessionError.hal(HALError(operation: "create strip", status: -1))
             }
@@ -153,10 +164,12 @@ final class TapIO: @unchecked Sendable {
 
     /// Replaces the running tap's process list: the processes tapped, or for
     /// a tap on a whole device the processes left out. IO keeps running.
-    func setProcesses(_ processes: [AudioObjectID]) {
+    /// False when the system did not take the change.
+    @discardableResult
+    func setProcesses(_ processes: [AudioObjectID]) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard tapID != kAudioObjectUnknown else { return }
+        guard tapID != kAudioObjectUnknown else { return false }
         description.processes = processes
         var address = AudioObject.address(kAudioTapPropertyDescription)
         var reference: CATapDescription = description
@@ -168,14 +181,17 @@ final class TapIO: @unchecked Sendable {
         if status != noErr {
             Log.sessions.error("could not change a tap's process list: \(status)")
         }
+        return status == noErr
     }
 
     /// The meter's own peaks, reset on every read: one reader only, and not
     /// the reader of `stats()`. Safe from any thread; silent once stopped.
+    /// Never waits: this is called on the main thread thirty times a second,
+    /// and stopping a session holds the lock for as long as the system takes.
     func meter() -> sc_strip_meter {
-        lock.lock()
-        defer { lock.unlock() }
         var meter = sc_strip_meter(input_peak: 0, output_peak: 0, limiter_reduction: 1)
+        guard lock.try() else { return meter }
+        defer { lock.unlock() }
         if let strip { sc_strip_read_meter(strip, &meter) }
         return meter
     }

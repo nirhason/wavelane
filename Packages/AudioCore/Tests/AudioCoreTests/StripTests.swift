@@ -68,6 +68,31 @@ import Testing
         #expect(output == [0.1, 0.2, 0, 0, 0, 0, 0.3, 0.4, 0, 0, 0, 0])
     }
 
+    /// A one-channel output (a headset in call mode) must carry both sides
+    /// of what the app plays, not the left side alone.
+    @Test func stereoIntoMonoIsTheAverageOfBothSides() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let input: [Float] = [0.2, 0.4, -0.6, 0.2, 0.5, 0.5]
+        var output = [Float](repeating: 9, count: 3)
+        sc_strip_process(strip, input, 2, &output, 1, 3)
+        #expect(abs(output[0] - 0.3) < 1e-7)
+        #expect(abs(output[1] - -0.2) < 1e-7)
+        #expect(output[2] == 0.5)
+    }
+
+    @Test func aBrokenSampleOnOneSideDoesNotSilenceTheOther() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let input: [Float] = [.nan, 0.4]
+        var output: [Float] = [9]
+        sc_strip_process(strip, input, 2, &output, 1, 1)
+        #expect(abs(output[0] - 0.2) < 1e-7)
+        var stats = sc_strip_stats()
+        sc_strip_read_stats(strip, &stats)
+        #expect(stats.nan_guard_hits == 1)
+    }
+
     @Test func moreInputChannelsThanOutputKeepsTheFirstOnes() {
         let strip = makeStrip()
         defer { sc_strip_destroy(strip) }

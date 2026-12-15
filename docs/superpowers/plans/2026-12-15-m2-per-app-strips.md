@@ -79,7 +79,7 @@ docs/verification/m2.md              (Task 12)
 - `sc_strip_ioproc` with no output buffer still counts the callback and meters the input (a meter-only session); `peak` is then the input peak.
 - Limiter: acts only while the ramped gain is above 1 or its envelope is below 1. Per frame, the peak of all channels after gain; needed = ceiling / peak when above the ceiling; the envelope drops to it at once, holds 10 ms (spans the peaks of a 50 Hz tone), then recovers with a 150 ms time constant. One envelope for all channels.
 
-- [ ] Tests first, all in `LimiterTests`:
+- [x] Tests first, all in `LimiterTests`:
   - `aQuietSignalIsBoostedExactly`: gain 4, input 0.1 → settled output 0.4 ± 1e-6, `limiter_reduction == 1`.
   - `aLoudSignalNeverPassesTheCeiling`: gain 4, 1 s of a 0.9 sine at 440 Hz, stereo → every `|out| ≤ 0.98 + 1e-6`, `limiter_reduction < 0.3`.
   - `levelComesBackAfterALoudPassage`: 100 ms at 0.9, then 1 s at 0.1 → last sample 0.4 ± 1%; the sample 1 ms after the passage is below 0.2.
@@ -89,10 +89,10 @@ docs/verification/m2.md              (Task 12)
   - `theMeterHasItsOwnPeaks`: after one process call, `read_stats` then `read_meter` both report the peak; a second `read_meter` reports 0.
   - `anIOProcWithoutOutputStillMetersItsInput` (in `StripTests`).
   - `StripTests.abiVersionIsThree`.
-- [ ] Run `swift test --package-path Packages/AudioCore`: the new tests fail to build or fail.
-- [ ] Implement.
-- [ ] `swift test --package-path Packages/AudioCore`: all pass, `-Werror=function-effects` clean.
-- [ ] Update `EngineTests.reportsTheLinkedCoreABI` to 3; commit.
+- [x] Run `swift test --package-path Packages/AudioCore`: the new tests fail to build or fail.
+- [x] Implement.
+- [x] `swift test --package-path Packages/AudioCore`: all pass, `-Werror=function-effects` clean.
+- [x] Update `EngineTests.reportsTheLinkedCoreABI` to 3; commit.
 
 ### Task 2: Boost mapping and exclusion policy
 
@@ -103,8 +103,8 @@ docs/verification/m2.md              (Task 12)
 - `public enum ExclusionReason: String, Sendable, Codable, Equatable { case conferencing, proAudio, user }`
 - `public enum ExclusionPolicy { static func defaultReason(forBundleID: String) -> ExclusionReason?; static let excludedAppsFollowDeviceVolume = true }` — conferencing: Zoom, Teams, FaceTime, Webex, Skype, Google Meet's app, GoTo; pro audio: Logic, GarageBand, MainStage, Ableton Live, Pro Tools, Cubase/Nuendo, Studio One, Bitwig, REAPER, FL Studio. Matching is case-insensitive, exact or by listed prefix.
 
-- [ ] Tests: `gain(1) == 1`, `gain(4) == 4`, `gain(2.5) ≈ 2`, `gain(0.5) == VolumeTaper.gain(forSlider: 0.5)`, `gain(.nan) == 0`, `gain(9) == 4`, monotonic over 0…4 in steps of 0.05; `us.zoom.xos → .conferencing`, `com.microsoft.teams2 → .conferencing`, `com.apple.logic10 → .proAudio`, `COM.APPLE.SAFARI → nil`, `"" → nil`.
-- [ ] Implement, run `swift test --package-path Packages/AudioEngine`, commit.
+- [x] Tests: `gain(1) == 1`, `gain(4) == 4`, `gain(2.5) ≈ 2`, `gain(0.5) == VolumeTaper.gain(forSlider: 0.5)`, `gain(.nan) == 0`, `gain(9) == 4`, monotonic over 0…4 in steps of 0.05; `us.zoom.xos → .conferencing`, `com.microsoft.teams2 → .conferencing`, `com.apple.logic10 → .proAudio`, `COM.APPLE.SAFARI → nil`, `"" → nil`.
+- [x] Implement, run `swift test --package-path Packages/AudioEngine`, commit.
 
 ### Task 3: Audio processes and grouping
 
@@ -117,8 +117,8 @@ docs/verification/m2.md              (Task 12)
 - `public struct AppGroup: Sendable, Equatable, Identifiable { bundleID; name; mainPID: Int32; pids: [Int32] (sorted); isPlaying; outputDevices }`
 - `public enum ProcessGrouper { static func groups(_ processes: [AudioProcess], ownPID: Int32) -> [AppGroup] }` — sorted by name without regard to case, then bundle ID. Key: the owner's bundle ID; else the process's own; else, for an ownerless process whose bundle ID starts with another key plus a dot, the longest such key. A process with no bundle ID and no owner is left out. Our own process is left out.
 
-- [ ] Tests: `aHelperWithAnOwnerJoinsItsApp` (WebKit GPU owned by Safari), `anOwnerlessHelperJoinsByBundlePrefix` (Chrome + `com.google.Chrome.helper`), `theLongestPrefixWins`, `aProcessWithoutIdentityIsLeftOut`, `ourOwnProcessIsLeftOut`, `playingAndDevicesAreCombined`, `groupsAreSortedByName`, `mainPIDIsTheOwnersOrTheLowest`.
-- [ ] Implement, run, commit.
+- [x] Tests: `aHelperWithAnOwnerJoinsItsApp` (WebKit GPU owned by Safari), `anOwnerlessHelperJoinsByBundlePrefix` (Chrome + `com.google.Chrome.helper`), `theLongestPrefixWins`, `aProcessWithoutIdentityIsLeftOut`, `ourOwnProcessIsLeftOut`, `playingAndDevicesAreCombined`, `groupsAreSortedByName`, `mainPIDIsTheOwnersOrTheLowest`.
+- [x] Implement, run, commit.
 
 ### Task 4: App settings in the config
 
@@ -126,8 +126,8 @@ docs/verification/m2.md              (Task 12)
 
 **Produces:** `public struct AppSettings: Codable, Sendable, Equatable { var volume: Float = 1; var muted = false; var pinned = false; var hidden = false; var excluded: Bool? = nil; var isDefault: Bool }`, `Config.apps: [String: AppSettings]`, `Config.current == 2`. `sanitized()` clamps `volume` to 0…4 (non-finite → 1) and drops entries that are all defaults.
 
-- [ ] Tests: `aVersionOneFileLoadsWithNoApps`, `appSettingsRoundTrip`, `anAppVolumeOutOfRangeIsBroughtBack` (9 → 4, NaN → 1), `defaultEntriesAreNotWritten`, `aVersionThreeFileIsSetAside`.
-- [ ] Implement, run, commit.
+- [x] Tests: `aVersionOneFileLoadsWithNoApps`, `appSettingsRoundTrip`, `anAppVolumeOutOfRangeIsBroughtBack` (9 → 4, NaN → 1), `defaultEntriesAreNotWritten`, `aVersionThreeFileIsSetAside`.
+- [x] Implement, run, commit.
 
 ### Task 5: Session specs for apps and meters
 
@@ -140,8 +140,8 @@ docs/verification/m2.md              (Task 12)
 - `public struct MeterLevel: Sendable, Equatable { peak: Float; limiterReduction: Float }`
 - `RunningSession` gains `func setProcesses(_ pids: [Int32])` and `func meter() -> MeterLevel`.
 
-- [ ] Tests: `identitiesOfTheThreeKindsDiffer`, `anAppIdentityDoesNotChangeWithItsProcesses`, `LogTests.anAppSessionNameHidesTheAppAndTheDevice`.
-- [ ] Implement (the fake records `setProcesses` calls), run, commit.
+- [x] Tests: `identitiesOfTheThreeKindsDiffer`, `anAppIdentityDoesNotChangeWithItsProcesses`, `LogTests.anAppSessionNameHidesTheAppAndTheDevice`.
+- [x] Implement (the fake records `setProcesses` calls), run, commit.
 
 ### Task 6: Planning app and meter sessions
 
@@ -154,8 +154,8 @@ docs/verification/m2.md              (Task 12)
 - The device-volume session of M1 is planned as before; its `processes` are the pids of every app session on that device.
 - Meter session, only with `panelOpen`: one per playing, non-excluded group that has no app session; gain 0; at most 12, by name.
 
-- [ ] Tests: `anUntouchedAppGetsNoSession`, `aQuieterAppGetsAStripOnItsDevice`, `aMutedAppGetsGainZero`, `aBoostedAppGetsGainAboveOne`, `aStrippedAppLeavesTheDeviceTapAndCarriesTheDeviceGain`, `anExcludedAppIsNeverTapped`, `aUserCanStripACallAppByRemovingTheExclusion`, `anAppOnADeviceWithInputsIsSkippedForNow`, `metersOnlyWhileThePanelIsOpen`, `aStrippedAppNeedsNoMeterSession`, `noMoreThanTwelveMeters`, `deniedPermissionPlansNothing`.
-- [ ] Implement, run, commit.
+- [x] Tests: `anUntouchedAppGetsNoSession`, `aQuieterAppGetsAStripOnItsDevice`, `aMutedAppGetsGainZero`, `aBoostedAppGetsGainAboveOne`, `aStrippedAppLeavesTheDeviceTapAndCarriesTheDeviceGain`, `anExcludedAppIsNeverTapped`, `aUserCanStripACallAppByRemovingTheExclusion`, `anAppOnADeviceWithInputsIsSkippedForNow`, `metersOnlyWhileThePanelIsOpen`, `aStrippedAppNeedsNoMeterSession`, `noMoreThanTwelveMeters`, `deniedPermissionPlansNothing`.
+- [x] Implement, run, commit.
 
 ### Task 7: Live process lists and the watchdog
 
@@ -166,8 +166,8 @@ docs/verification/m2.md              (Task 12)
 - `struct PlaybackFacts: Sendable { devices: Set<DeviceUID>; playingPIDs: Set<Int32>; func audioExpected(for: SessionSpec) -> Bool }` — device session: its device is in `devices`; app session: one of its processes is playing; meter session: never (silence from an unmuted tap is not a fault).
 - `Watchdog.init(reconciler:facts:now:policy:)` takes `facts: @Sendable () -> PlaybackFacts`.
 
-- [ ] Tests: `aNewHelperJoinsTheRunningStripWithoutARebuild`, `aGainAndAProcessChangeTogetherAreBothApplied`, `anAppStripIsOnlyExpectedToSoundWhileItsAppPlays`, `aSilentMeterSessionIsNeverRebuilt`, plus the existing watchdog tests moved to `PlaybackFacts`.
-- [ ] Implement, run, commit.
+- [x] Tests: `aNewHelperJoinsTheRunningStripWithoutARebuild`, `aGainAndAProcessChangeTogetherAreBothApplied`, `anAppStripIsOnlyExpectedToSoundWhileItsAppPlays`, `aSilentMeterSessionIsNeverRebuilt`, plus the existing watchdog tests moved to `PlaybackFacts`.
+- [x] Implement, run, commit.
 
 ### Task 8: Engine commands, app rows and meters
 
@@ -181,8 +181,8 @@ docs/verification/m2.md              (Task 12)
 - Processes are refreshed on every watchdog tick and on `.topologyChanged`; a change in the app groups replans.
 - `softwareVolumeStatus` is the status of the `.deviceVolume` spec, no longer of "the first spec".
 
-- [ ] Tests: `aPlayingAppGetsARow`, `anAppThatStoppedKeepsItsRowWhileItRuns`, `aSilentUnseenAppHasNoRow`, `settingAnAppVolumeBuildsAStripAndSavesIt`, `backToFullVolumeStopsTheStrip`, `volumeIsClampedToFour`, `mutingKeepsTheVolume`, `excludingAnAppStopsItsStrip`, `openingThePanelStartsMetersAndClosingStopsThem`, `aNewHelperReachesTheRunningStrip`, `theDeviceStatusIgnoresAppStrips`, `aQuarantinedAppCanBeRetried`, `meterBoardReadsEachSessionOnce`.
-- [ ] Implement, run, commit.
+- [x] Tests: `aPlayingAppGetsARow`, `anAppThatStoppedKeepsItsRowWhileItRuns`, `aSilentUnseenAppHasNoRow`, `settingAnAppVolumeBuildsAStripAndSavesIt`, `backToFullVolumeStopsTheStrip`, `volumeIsClampedToFour`, `mutingKeepsTheVolume`, `excludingAnAppStopsItsStrip`, `openingThePanelStartsMetersAndClosingStopsThem`, `aNewHelperReachesTheRunningStrip`, `theDeviceStatusIgnoresAppStrips`, `aQuarantinedAppCanBeRetried`, `meterBoardReadsEachSessionOnce`.
+- [x] Implement, run, commit.
 
 ### Task 9: The real process list
 
@@ -190,10 +190,12 @@ docs/verification/m2.md              (Task 12)
 
 **Produces:** `SystemHAL.snapshot()` fills `processes` from `kAudioHardwarePropertyProcessObjectList` (PID, bundle ID, running output, output devices) and `devicesWithOtherOutput` from the same pass. `ProcessOwnerResolver.owner(of pid:) -> ProcessOwner?`: the process itself when it is a regular app → nil; else the app the system holds responsible for it (looked up by name at run time; absent → skip), else the nearest ancestor that is an app. A listener on the process list yields `.topologyChanged`.
 
-- [ ] Tests (real HAL, read only): `processesHaveDistinctPIDs`, `ourOwnProcessIsNeverSomeoneElsesHelper`, `resolvingAnUnknownPIDIsNil`.
-- [ ] Implement, run, commit.
+- [x] Tests (real HAL, read only): `processesHaveDistinctPIDs`, `ourOwnProcessIsNeverSomeoneElsesHelper`, `resolvingAnUnknownPIDIsNil`.
+- [x] Implement, run, commit.
 
 ### Task 10: Real app and meter sessions — needs the owner's go-ahead to run
+
+> **2026-12-16:** the sessions are written (`Graph/TapSession.swift`, `HAL/TapIO.swift`) and tested for their shape. Nothing below has been run: each step plays or captures audio on the owner's Mac. Spike 18 (editing a running device tap's left-out list) was added to `docs/spikes.md`.
 
 **Files:** modify `HAL/TapIO.swift`, `Graph/DeviceVolumeSession.swift`; create `Graph/AppSession.swift`; extend `Health/ClosedLoopCheck.swift` and `Scripts/closed-loop-check.sh`; record results in `docs/spikes.md`.
 
@@ -204,7 +206,7 @@ Measurements first, each a short run with tones at −46 dBFS or lower:
 - [ ] **Spike 15:** the score the system gives (a) a session as built today, (b) a meter session that never renders, (c) a session whose tap is read in a helper process. Read from the `audiomxd` log; no AirPods needed for the score.
 - [ ] **Spike 17:** does an aggregate that holds only a tap start and deliver audio (the meter session's shape)?
 - [ ] Closed loop for an app session: a tone process at half volume measures 0.5 ± 2%; at 400% with a loud tone the output peak stays at or under 0.98; eight tone processes with eight different volumes all measure right at once.
-- [ ] Commit.
+- [x] Commit (the code, `f82f140`; the measurements above are still to be run).
 
 ### Task 11: The panel in the Clear design
 
@@ -212,10 +214,10 @@ Measurements first, each a short run with tones at −46 dBFS or lower:
 
 **Produces:** the panel of `ClearDirection.swift` over the real snapshot: system rows, "Pinned", "Apps" and the collapsible hidden section, the excluded row, notices, the context menu (Pin, Hide, Leave It Alone), the boost percentage in its fixed 32 pt place, hairline meters read from `Engine.meters` 30 times a second while the panel is visible, the Clear HUD and the Clear symbol in the menu bar. `StatusItemController` sends `.setPanelOpen`.
 
-- [ ] Port `ClearSlider`, `BoostScale` and the symbol drawing from the gallery into `App/` (the gallery keeps its own copies; it has no dependency on the app).
-- [ ] Build the rows, wire the commands with the 30 ms throttle already in `MixerModel`.
-- [ ] `xcodebuild test -scheme App`; look at the panel in a debug build launched with a sample snapshot (`--sample-data`, debug builds only) so that nothing has to play.
-- [ ] Commit.
+- [x] Port `ClearSlider`, `BoostScale` and the symbol drawing from the gallery into `App/` (the gallery keeps its own copies; it has no dependency on the app).
+- [x] Build the rows, wire the commands with the 30 ms throttle already in `MixerModel`.
+- [x] `xcodebuild test -scheme App`; look at the panel in a debug build launched with a sample snapshot (`--sample-data`, debug builds only) so that nothing has to play.
+- [x] Commit.
 
 ### Task 12: Verification record — with the owner
 

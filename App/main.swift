@@ -40,8 +40,27 @@ func runPermissionProbeIfAsked() {
     dispatchMain()
 }
 
+/// `--audio-lab <scenario> <tone-pid> <device-uid> <out.json>`: run one of
+/// the measurements of `AudioLab` without any UI, write the result, and exit.
+func runAudioLabIfAsked() {
+    let arguments = CommandLine.arguments
+    guard let flag = arguments.firstIndex(of: "--audio-lab"), arguments.count > flag + 4,
+          let pid = pid_t(arguments[flag + 2]) else { return }
+    let scenario = arguments[flag + 1], device = arguments[flag + 3]
+    let output = URL(fileURLWithPath: arguments[flag + 4])
+    Task.detached {
+        let report = await AudioLab.run(scenario: scenario, tonePID: pid, deviceUID: device)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        try? (try? encoder.encode(report))?.write(to: output, options: .atomic)
+        exit(0)
+    }
+    dispatchMain()
+}
+
 runClosedLoopCheckIfAsked()
 runPermissionProbeIfAsked()
+runAudioLabIfAsked()
 #endif
 
 let app = NSApplication.shared

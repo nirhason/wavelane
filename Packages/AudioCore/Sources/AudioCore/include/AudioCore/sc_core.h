@@ -93,7 +93,8 @@ void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out);
 void sc_strip_read_meter(sc_strip *strip, sc_strip_meter *out);
 
 /// Realtime-safe. Interleaved buffers. A mono input feeds every output
-/// channel; otherwise output channel c takes input channel c, and output
+/// channel; a one-channel output gets the average of the first two input
+/// channels; otherwise output channel c takes input channel c, and output
 /// channels beyond the input's get silence. A NULL input or zero input
 /// channels writes silence.
 void sc_strip_process(sc_strip *strip, const float *_Nullable in,

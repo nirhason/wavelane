@@ -33,14 +33,17 @@ public final class TapSession: RunningSession, @unchecked Sendable {
 
     /// Edits the running tap's process list (spike 8: no gap in the audio).
     /// A process that has exited since the list was made is left out.
+    ///
+    /// The session's spec changes only once the system has taken the new
+    /// list; until then it still shows the old one, and whoever compares it
+    /// with what is wanted will ask again.
     public func setProcesses(_ processes: [Int32]) {
-        lock.lock()
-        current.processes = processes
-        let kind = current.kind
-        lock.unlock()
         guard let own = AudioObject.processObject(forPID: getpid()) else { return }
         let objects = processes.compactMap { AudioObject.processObject(forPID: $0) }
-        io.setProcesses(SystemSessionBuilder.tapProcesses(for: kind, own: own, objects: objects))
+        guard io.setProcesses(SystemSessionBuilder.tapProcesses(for: spec.kind, own: own, objects: objects)) else { return }
+        lock.lock()
+        current.processes = processes
+        lock.unlock()
     }
 
     public func health() -> SessionHealth {

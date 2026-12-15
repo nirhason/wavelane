@@ -240,7 +240,10 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             listen(system, AudioObject.address(kAudioHardwarePropertyServiceRestarted), into: &systemListeners) {
                 [weak self] in
                 self?.registerDeviceListeners()
-                self?.registerProcessListeners()
+                // Every process has a new object now, and a new object may
+                // carry an old one's number: start over, or it would be
+                // taken for one that is already listened to.
+                self?.registerProcessListeners(startingOver: true)
                 self?.continuation?.yield(.serviceRestarted)
             }
             listen(system, AudioObject.address(kAudioHardwarePropertyProcessObjectList), into: &systemListeners) {
@@ -256,7 +259,11 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
     /// One pair of listeners per process that has audio open: whether it is
     /// playing, and to which devices. Only processes that came or went are
     /// touched, so a busy browser does not make this churn.
-    private func registerProcessListeners() {
+    private func registerProcessListeners(startingOver: Bool = false) {
+        if startingOver {
+            processListeners.values.joined().forEach { $0.remove() }
+            processListeners.removeAll()
+        }
         let objects = Set((try? AudioObject.getArray(
             AudioObject.system, AudioObject.address(kAudioHardwarePropertyProcessObjectList), of: AudioObjectID.self
         )) ?? [])
