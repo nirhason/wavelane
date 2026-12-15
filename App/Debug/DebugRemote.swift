@@ -1,0 +1,93 @@
+#if DEBUG
+import AppKit
+import AudioEngine
+import SwiftUI
+
+/// Development aid: lets a script stand in for the mouse on the running
+/// app, so that it can be checked with nobody at the Mac.
+///
+/// It listens for the distributed notification `dev.wavelane.debug`, whose
+/// object is one line of text:
+///
+///     panel                       open or close the panel
+///     volume <app id> <0…4>       what dragging an app's slider sends
+///     mute <app id> <0|1>
+///     exclude <app id> <0|1>
+///     pin <app id> <0|1>
+///     hide <app id> <0|1>
+///     render <folder>             draw the panel as it is now, and write
+///                                 the rows and meters beside it as text
+///
+/// Commands go through `MixerModel.send`, the same door the views use.
+/// Only debug builds have this.
+@MainActor
+final class DebugRemote {
+    static let name = Notification.Name("dev.wavelane.debug")
+
+    private let model: MixerModel
+    private let controller: StatusItemController
+    private var observer: NSObjectProtocol?
+    private var windows: [NSWindow] = []
+
+    init(model: MixerModel, controller: StatusItemController) {
+        self.model = model
+        self.controller = controller
+        observer = DistributedNotificationCenter.default().addObserver(
+            forName: Self.name, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let line = notification.object as? String else { return }
+            MainActor.assumeIsolated { self?.run(line) }
+        }
+    }
+
+    private func run(_ line: String) {
+        let words = line.split(separator: " ", maxSplits: 2).map(String.init)
+        guard let verb = words.first else { return }
+        let id = words.count > 1 ? words[1] : ""
+        let value = words.count > 2 ? words[2] : ""
+        let on = value == "1"
+        switch verb {
+        case "panel": controller.togglePanel()
+        case "volume": if let level = Float(value) { model.send(.setAppVolume(id, level)) }
+        case "mute": model.send(.setAppMuted(id, on))
+        case "exclude": model.send(.setAppExcluded(id, on))
+        case "pin": model.send(.setAppPinned(id, on))
+        case "hide": model.send(.setAppHidden(id, on))
+        case "render": render(into: URL(fileURLWithPath: line.dropFirst("render ".count).description))
+        default: break
+        }
+    }
+
+    private func render(into folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            let view = PanelRenderer.sheet(MixerView(model: model, showHidden: true), radius: Glass.panelCornerRadius)
+            let hosted = PanelRenderer.host(view, appearance, &windows)
+            // One turn of the run loop, so that the view has its data.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                PanelRenderer.write(hosted, to: folder.appendingPathComponent("live-panel-\(name).png"))
+                self?.windows.removeAll { $0.contentView === hosted }
+            }
+        }
+
+        let snapshot = model.snapshot
+        var lines = [
+            "permission: \(snapshot.capturePermission)",
+            "output: \(model.device(snapshot.output.deviceUID)?.name ?? "none") level \(snapshot.output.level) muted \(snapshot.output.muted) control \(snapshot.output.control) software volume \(snapshot.softwareVolumeStatus)",
+            "panel open: \(controller.panelFrame != nil)",
+        ]
+        for app in snapshot.apps {
+            let meter = model.meters.reading(app.id)
+            lines.append(
+                "\(app.name) [\(app.id)] volume \(app.volume) muted \(app.muted) status \(app.status) "
+                    + "playing \(app.isPlaying) present \(app.isPresent) controllable \(app.isControllable) "
+                    + "left alone \(app.exclusion.map { "\($0)" } ?? "no") pinned \(app.pinned) hidden \(app.hidden) "
+                    + "meter \(meter)"
+            )
+        }
+        try? lines.joined(separator: "\n").write(
+            to: folder.appendingPathComponent("live-state.txt"), atomically: true, encoding: .utf8
+        )
+    }
+}
+#endif

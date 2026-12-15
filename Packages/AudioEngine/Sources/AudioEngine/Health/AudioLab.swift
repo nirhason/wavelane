@@ -26,6 +26,17 @@ public enum AudioLab {
     public static func run(scenario: String, tonePID: pid_t, deviceUID: DeviceUID) async -> LabReport {
         var report = LabReport(scenario: scenario)
         do {
+            if scenario == "playing" {
+                // Read-only: which processes have sound running, and where.
+                let processes = try SystemHAL().snapshot().processes
+                for process in processes where process.isPlaying {
+                    report.notes.append("\(process.name) [\(process.bundleID)] pid \(process.pid) on \(process.outputDevices.sorted()), owner \(process.owner.map { "\($0)" } ?? "none")")
+                }
+                for group in ProcessGrouper.groups(processes, ownPID: getpid()) where group.isPlaying {
+                    report.notes.append("group \(group.name) [\(group.bundleID)] app \(group.isApp) pids \(group.pids)")
+                }
+                return report
+            }
             if scenario == "mic-status" {
                 // 0 not asked yet, 1 restricted, 2 refused, 3 allowed.
                 report.numbers["microphonePermission"] = Double(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)

@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hud = VolumeHUD()
     private var permissionTimer: Timer?
     private var observers: [NSObjectProtocol] = []
+    #if DEBUG
+    private var debugRemote: DebugRemote?
+    #endif
 
     /// When the unit tests host the app, it must not touch the audio system
     /// or put an icon in the menu bar.
@@ -59,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         #if DEBUG
         showDevelopmentAids(controller: controller)
+        debugRemote = DebugRemote(model: model, controller: controller)
         #endif
     }
 

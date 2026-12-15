@@ -39,7 +39,7 @@ enum PanelRenderer {
         }
     }
 
-    private static func sheet(_ content: some View, radius: CGFloat) -> some View {
+    static func sheet(_ content: some View, radius: CGFloat) -> some View {
         content
             .background(Color(nsColor: .windowBackgroundColor).opacity(0.92), in: .rect(cornerRadius: radius))
             .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
@@ -73,7 +73,7 @@ enum PanelRenderer {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private static func host(_ view: some View, _ appearance: NSAppearance.Name, _ windows: inout [NSWindow]) -> NSView {
+    static func host(_ view: some View, _ appearance: NSAppearance.Name, _ windows: inout [NSWindow]) -> NSView {
         let hosting = NSHostingView(rootView: view)
         let window = NSWindow(
             contentRect: NSRect(x: -20_000, y: -20_000, width: 500, height: 700),
@@ -86,7 +86,7 @@ enum PanelRenderer {
         return hosting
     }
 
-    private static func write(_ view: NSView, to url: URL) {
+    static func write(_ view: NSView, to url: URL) {
         view.layoutSubtreeIfNeeded()
         let size = view.fittingSize
         view.window?.setContentSize(size)
