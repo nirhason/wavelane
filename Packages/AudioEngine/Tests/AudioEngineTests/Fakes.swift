@@ -114,6 +114,7 @@ final class FakeHAL: HALClient, @unchecked Sendable {
     private var levels: [String: Float] = [:]
     private var mutes: [String: Bool] = [:]
     private var otherAudio: Set<DeviceUID> = []
+    private var processes: [AudioProcess] = []
     private var snapshots = 0
     private var levelLog: [LevelCall] = []
     private var muteLog: [MuteCall] = []
@@ -134,6 +135,9 @@ final class FakeHAL: HALClient, @unchecked Sendable {
     func simulateOtherAudio(_ running: Bool) { lock.withLock { otherAudio = running ? ["builtin", "dell", "headset"] : [] } }
     func simulateOtherAudio(on devices: Set<DeviceUID>) { lock.withLock { otherAudio = devices } }
     func simulateDevices(_ list: [DeviceInfo]) { lock.withLock { devices = list } }
+    /// The processes that have audio open. A device counts as carrying other
+    /// audio when one of them plays to it.
+    func simulateProcesses(_ list: [AudioProcess]) { lock.withLock { processes = list } }
     func send(_ event: HALEvent) { lock.withLock { continuation }?.yield(event) }
 
     func snapshot() throws -> HALSnapshot {
@@ -148,7 +152,10 @@ final class FakeHAL: HALClient, @unchecked Sendable {
                 result.hardwareInputLevel = levels["input:\(device.uid)"] ?? 0.5
                 result.hardwareInputMuted = mutes["input:\(device.uid)"] ?? false
             }
-            result.devicesWithOtherOutput = otherAudio
+            result.processes = processes
+            result.devicesWithOtherOutput = processes
+                .filter(\.isPlaying)
+                .reduce(into: otherAudio) { $0.formUnion($1.outputDevices) }
             return result
         }
     }

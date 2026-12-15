@@ -71,6 +71,47 @@ public struct DeviceInfo: Sendable, Equatable, Identifiable {
     }
 }
 
+/// The app a helper process works for.
+public struct ProcessOwner: Sendable, Equatable {
+    public let pid: Int32
+    public let bundleID: String
+    public let name: String
+
+    public init(pid: Int32, bundleID: String, name: String) {
+        self.pid = pid
+        self.bundleID = bundleID
+        self.name = name
+    }
+}
+
+/// One process that has audio open, as Core Audio lists it. A browser shows
+/// up here as several: the app, and a helper for each thing that plays.
+public struct AudioProcess: Sendable, Equatable {
+    public let pid: Int32
+    /// Empty when the process has none (a command-line tool).
+    public let bundleID: String
+    public let name: String
+    /// An app in its own right, as opposed to a helper or a background service.
+    public let isApp: Bool
+    public let isPlaying: Bool
+    public let outputDevices: Set<DeviceUID>
+    /// Nil when the process is an app itself, or when nobody could tell.
+    public let owner: ProcessOwner?
+
+    public init(
+        pid: Int32, bundleID: String, name: String, isApp: Bool, isPlaying: Bool,
+        outputDevices: Set<DeviceUID>, owner: ProcessOwner?
+    ) {
+        self.pid = pid
+        self.bundleID = bundleID
+        self.name = name
+        self.isApp = isApp
+        self.isPlaying = isPlaying
+        self.outputDevices = outputDevices
+        self.owner = owner
+    }
+}
+
 /// Everything the engine needs to know about the audio system at one instant.
 public struct HALSnapshot: Sendable, Equatable {
     public var devices: [DeviceInfo]
@@ -85,13 +126,16 @@ public struct HALSnapshot: Sendable, Equatable {
     public var hardwareInputMuted: Bool?
     /// The devices some process other than this one is currently playing to.
     public var devicesWithOtherOutput: Set<DeviceUID>
+    /// Every process that has audio open, this app's own included.
+    public var processes: [AudioProcess]
 
     public init(
         devices: [DeviceInfo] = [],
         defaultOutput: DeviceUID? = nil, defaultInput: DeviceUID? = nil, systemOutput: DeviceUID? = nil,
         hardwareOutputLevel: Float? = nil, hardwareOutputMuted: Bool? = nil,
         hardwareInputLevel: Float? = nil, hardwareInputMuted: Bool? = nil,
-        devicesWithOtherOutput: Set<DeviceUID> = []
+        devicesWithOtherOutput: Set<DeviceUID> = [],
+        processes: [AudioProcess] = []
     ) {
         self.devices = devices
         self.defaultOutput = defaultOutput
@@ -102,6 +146,7 @@ public struct HALSnapshot: Sendable, Equatable {
         self.hardwareInputLevel = hardwareInputLevel
         self.hardwareInputMuted = hardwareInputMuted
         self.devicesWithOtherOutput = devicesWithOtherOutput
+        self.processes = processes
     }
 
     public func device(_ uid: DeviceUID?) -> DeviceInfo? {
