@@ -165,7 +165,7 @@ public actor Engine {
         await exclusive {
             self.config = self.store.load()
             self.refreshHAL()
-            Log.engine.notice("started: core ABI \(sc_core_abi_version()), \(self.halState.devices.count) devices, output \(self.halState.defaultOutput.map(Log.tag) ?? "none", privacy: .public)")
+            Log.engine.notice("started: core ABI \(sc_core_abi_version()), \(self.halState.devices.count) devices, output \(self.halState.defaultOutput.map { Log.tag($0) } ?? "none", privacy: .public)")
             await self.replan()
             await self.publish()
         }
@@ -262,7 +262,7 @@ public actor Engine {
             if restarted {
                 Log.engine.error("the audio service restarted")
             } else if events.contains(.topologyChanged) {
-                let output = self.halState.defaultOutput.map(Log.tag) ?? "none"
+                let output = self.halState.defaultOutput.map { Log.tag($0) } ?? "none"
                 Log.engine.notice("devices changed: \(self.halState.devices.count) devices, system output \(output, privacy: .public)")
             }
             if restarted || events.contains(.topologyChanged) { await self.replan() }

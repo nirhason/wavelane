@@ -11,8 +11,15 @@ import os
 ///
 /// Devices are named by a tag, never by their identifier: an identifier can
 /// be a hardware address (a Bluetooth headset's is its MAC address), and
-/// what is written here stays on disk and travels in a sysdiagnose. To find
-/// a device's tag: `printf %s "<uid>" | shasum -a 256 | cut -c1-8`.
+/// what is written here stays on disk and travels in a sysdiagnose. A tag
+/// depends on a key made afresh each time the app starts and held in memory
+/// only: a hardware address has few enough possible values that a plain hash
+/// of one could be found again by trying them all, and a key that is never
+/// stored cannot be copied along with the log. So a device keeps its tag
+/// for one run of the app and gets another in the next; which device a tag
+/// is can be read from the run's own lines (the system output at the start,
+/// the selections after it). Four bytes are plenty to tell a handful of
+/// devices apart.
 ///
 /// Read it with Console, or:
 /// `log show --last 1h --predicate 'subsystem == "<bundle id>"'`
@@ -22,10 +29,14 @@ enum Log {
     static let sessions = Logger(subsystem: subsystem, category: "sessions")
     static let watchdog = Logger(subsystem: subsystem, category: "watchdog")
 
-    /// A short one-way name for a device, the same every time.
-    static func tag(_ uid: String) -> String {
-        let digest = SHA256.hash(data: Data(uid.utf8))
-        return "dev-" + digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+    /// The key this run's tags depend on. Never stored, never logged.
+    static let runKey = SymmetricKey(size: .bits256)
+
+    /// A short name for a device, the same throughout this run of the app,
+    /// that cannot be turned back into the identifier.
+    static func tag(_ uid: String, key: SymmetricKey = runKey) -> String {
+        let code = HMAC<SHA256>.authenticationCode(for: Data(uid.utf8), using: key)
+        return "dev-" + code.prefix(4).map { String(format: "%02x", $0) }.joined()
     }
 
     /// A session's identity (`kind:device:rate`) with the device as its tag.
