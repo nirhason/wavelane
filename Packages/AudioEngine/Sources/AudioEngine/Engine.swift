@@ -100,6 +100,8 @@ public actor Engine {
     private let now: @Sendable () -> ContinuousClock.Instant
     private let ownPID: Int32
     private let broadcaster = SnapshotBroadcaster()
+    /// Who is playing, as of the latest look at the system; the watchdog reads it.
+    private let playback = PlaybackBox()
 
     /// The level meters of the running sessions, read straight from them.
     public nonisolated let meters = MeterBoard()
@@ -126,6 +128,11 @@ public actor Engine {
 
     static let firstProbeRetry: Duration = .seconds(2)
     static let longestProbeRetry: Duration = .seconds(60)
+    /// With sessions running, the system is looked at afresh once in this
+    /// many watchdog rounds (every 5 s), in case an event never came. In
+    /// between, events keep the picture current: listing every process that
+    /// has audio open costs about 20 ms, too much to do twice a second.
+    static let ticksPerRefresh = 10
     /// A health line goes to the log once in this many watchdog rounds.
     static let ticksPerHealthLine = 120
     private var plan: [SessionSpec] = []
@@ -156,11 +163,7 @@ public actor Engine {
         self.now = now
         let reconciler = Reconciler(builder: sessions, now: now)
         self.reconciler = reconciler
-        watchdog = Watchdog(
-            reconciler: reconciler,
-            facts: { PlaybackFacts(processes: (try? hal.snapshot().processes) ?? [], ownPID: ownPID) },
-            now: now
-        )
+        watchdog = Watchdog(reconciler: reconciler, facts: { [playback] in playback.facts }, now: now)
     }
 
     /// The engine on the real system, storing its config in Application Support.
@@ -217,8 +220,12 @@ public actor Engine {
     func tick() async {
         await exclusive {
             guard !self.asleep else { return }
-            let observed = await self.watchdog.tick()
             self.ticks += 1
+            if self.ticks % Self.ticksPerRefresh == 0, !(await self.reconciler.running.isEmpty) {
+                self.refreshHAL()
+                await self.replan()
+            }
+            let observed = await self.watchdog.tick()
             if self.ticks % Self.ticksPerHealthLine == 0 {
                 for (identity, health) in observed {
                     Log.engine.notice("health \(Log.name(ofSession: identity), privacy: .public): callbacks \(health.callbacks), peak \(health.inputPeak), NaN guard \(health.nanGuardHits)")
@@ -485,6 +492,7 @@ public actor Engine {
         // An app that lets go of audio altogether starts afresh next time.
         let present = Set(groups.map(\.bundleID))
         seenPlaying = seenPlaying.intersection(present).union(groups.filter(\.isPlaying).map(\.bundleID))
+        playback.facts = PlaybackFacts(processes: fresh.processes, ownPID: ownPID)
     }
 
     private func replan() async {
@@ -562,6 +570,17 @@ public actor Engine {
     private func publish() async {
         meters.set(await reconciler.running)
         broadcaster.publish(await makeSnapshot())
+    }
+}
+
+/// The engine writes it, the watchdog reads it.
+final class PlaybackBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = PlaybackFacts(playing: [:])
+
+    var facts: PlaybackFacts {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }
 

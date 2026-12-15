@@ -27,6 +27,14 @@ import Testing
 
     private var savedConfig: Config { ConfigStore(directory: directory).load() }
 
+    /// Another app starts playing, and the system says so, as it does.
+    private func otherAudioStarts(on devices: Set<DeviceUID>, _ hal: FakeHAL) async {
+        let before = hal.snapshotCount
+        hal.simulateOtherAudio(on: devices)
+        hal.send(.processesChanged)
+        #expect(await eventually { hal.snapshotCount > before })
+    }
+
     @Test func reportsTheLinkedCoreABI() async {
         #expect(await makeEngine(FakeHAL()).coreABIVersion == 3)
     }
@@ -287,7 +295,7 @@ import Testing
         let hal = FakeHAL(defaultOutput: "dell")
         let engine = await makeEngine(hal)
         await engine.apply(.setOutputLevel(0.4))
-        hal.simulateOtherAudio(on: ["dell"])
+        await otherAudioStarts(on: ["dell"], hal)
         probe.result = .denied
         await engine.tick()
         for second in 1...6 {
@@ -306,7 +314,7 @@ import Testing
         let hal = FakeHAL(defaultOutput: "dell")
         let engine = await makeEngine(hal)
         await engine.apply(.setOutputLevel(0.4))
-        hal.simulateOtherAudio(on: ["dell"])
+        await otherAudioStarts(on: ["dell"], hal)
         await engine.tick()
         for second in 1...6 {
             clock.advance(by: .seconds(1))

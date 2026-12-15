@@ -344,4 +344,39 @@ import Testing
         #expect(builder.makeCount == 1)
         #expect(builder.sessions[0].stopCount == 0)
     }
+
+    // MARK: Looking at the system
+
+    /// Listing every process that has audio open costs about 20 ms on a real
+    /// Mac (measured 2026-12-16). Events keep the picture current; the
+    /// watchdog must not ask again twice a second.
+    @Test func theWatchdogDoesNotScanTheSystemOnEveryRound() async {
+        let (engine, hal) = await makeEngine([Self.music])
+        await engine.apply(.setAppVolume(Self.musicID, 0.5))
+        let before = hal.snapshotCount
+        for _ in 1..<Engine.ticksPerRefresh { await engine.tick() }
+        #expect(hal.snapshotCount == before)
+        await engine.tick()
+        #expect(hal.snapshotCount == before + 1)
+    }
+
+    @Test func withNothingRunningTheSystemIsNeverScanned() async {
+        let (engine, hal) = await makeEngine([Self.music])
+        let before = hal.snapshotCount
+        for _ in 1...(Engine.ticksPerRefresh * 4) { await engine.tick() }
+        #expect(hal.snapshotCount == before)
+    }
+
+    /// Insurance against an event that never came.
+    @Test func aChangeNoEventAnnouncedIsStillNoticedWithinSeconds() async {
+        let app = audioProcess(100, "com.apple.Safari", name: "Safari")
+        let (engine, hal) = await makeEngine([app, Self.safariHelper])
+        await engine.apply(.setAppVolume("com.apple.Safari", 0.5))
+        let second = audioProcess(
+            206, "com.apple.WebKit.GPU", isApp: false, playing: true, devices: ["builtin"], owner: Self.safari
+        )
+        hal.simulateProcesses([app, Self.safariHelper, second])
+        for _ in 1...Engine.ticksPerRefresh { await engine.tick() }
+        #expect(builder.sessions.first?.setProcessesCalls == [[100, 205, 206]])
+    }
 }

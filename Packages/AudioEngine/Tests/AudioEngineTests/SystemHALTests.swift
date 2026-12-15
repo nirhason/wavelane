@@ -30,6 +30,23 @@ import Testing
         }
     }
 
+    @Test func processesAreListedOnceEachWithRealPIDs() throws {
+        let processes = try SystemHAL().snapshot().processes
+        #expect(Set(processes.map(\.pid)).count == processes.count)
+        #expect(processes.allSatisfy { $0.pid > 0 && !$0.name.isEmpty })
+        // An owner is always another process, and an app never has one.
+        #expect(processes.allSatisfy { $0.owner?.pid != $0.pid })
+        #expect(processes.allSatisfy { !$0.isApp || $0.owner == nil })
+    }
+
+    @Test func aPlayingProcessPlaysSomewhereThatExists() throws {
+        let snapshot = try SystemHAL().snapshot()
+        for process in snapshot.processes where process.isPlaying && process.pid != getpid() {
+            #expect(process.outputDevices.isSubset(of: snapshot.devicesWithOtherOutput))
+        }
+        #expect(snapshot.devicesWithOtherOutput.allSatisfy { !$0.isEmpty })
+    }
+
     /// Found on 2026-12-10: listeners that were "removed" kept firing, each
     /// device change doubled them, and after a few changes the app drowned
     /// in its own events. A private aggregate device changes this process's

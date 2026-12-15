@@ -8,13 +8,22 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
     private var continuation: AsyncStream<HALEvent>.Continuation?
     private var systemListeners: [Listener] = []
     private var deviceListeners: [Listener] = []
+    private var processListeners: [AudioObjectID: [Listener]] = [:]
 
-    public init() {}
+    private let resolver: ProcessOwnerResolver
+    /// Who a process is does not change while it lives, and finding out is
+    /// not free, so each is asked about once. Guarded by `identityLock`.
+    private let identityLock = NSLock()
+    private var identities: [Int32: ProcessIdentity] = [:]
+
+    public init() {
+        resolver = .system
+    }
 
     deinit {
         // Nothing else can reach the lists any more; each listener keeps
         // itself alive until its registration is truly over.
-        (systemListeners + deviceListeners).forEach { $0.remove() }
+        (systemListeners + deviceListeners + processListeners.values.joined()).forEach { $0.remove() }
     }
 
     // MARK: Snapshot
@@ -46,8 +55,51 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             snapshot.hardwareInputLevel = Self.level(id, scope: kAudioObjectPropertyScopeInput, elements: elements)
             snapshot.hardwareInputMuted = Self.muted(id, scope: kAudioObjectPropertyScopeInput)
         }
-        snapshot.devicesWithOtherOutput = Self.devicesWithOtherOutput()
+        snapshot.processes = processes()
+        let own = getpid()
+        snapshot.devicesWithOtherOutput = snapshot.processes
+            .filter { $0.isPlaying && $0.pid != own }
+            .reduce(into: []) { $0.formUnion($1.outputDevices) }
         return snapshot
+    }
+
+    /// Every process that has audio open, with the app each plays for.
+    private func processes() -> [AudioProcess] {
+        let objects = (try? AudioObject.getArray(
+            AudioObject.system, AudioObject.address(kAudioHardwarePropertyProcessObjectList), of: AudioObjectID.self
+        )) ?? []
+        var result: [AudioProcess] = []
+        var seen = Set<Int32>()
+        for object in objects {
+            let pid = (try? AudioObject.get(object, AudioObject.address(kAudioProcessPropertyPID), default: pid_t(0))) ?? 0
+            guard pid > 0, seen.insert(pid).inserted else { continue }
+            let bundleID = (try? AudioObject.getString(object, AudioObject.address(kAudioProcessPropertyBundleID))) ?? ""
+            let running = (try? AudioObject.get(
+                object, AudioObject.address(kAudioProcessPropertyIsRunningOutput), default: UInt32(0)
+            )) ?? 0
+            let devices = (try? AudioObject.getArray(
+                object, AudioObject.address(kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput),
+                of: AudioObjectID.self
+            )) ?? []
+            let identity = identity(of: pid, bundleID: bundleID)
+            result.append(AudioProcess(
+                pid: pid, bundleID: bundleID, name: identity.name.isEmpty ? "process \(pid)" : identity.name,
+                isApp: identity.isApp, isPlaying: running != 0,
+                outputDevices: Set(devices.compactMap {
+                    try? AudioObject.getString($0, AudioObject.address(kAudioDevicePropertyDeviceUID))
+                }.filter { !$0.isEmpty && !$0.hasPrefix(SessionNaming.prefix) }),
+                owner: identity.owner
+            ))
+        }
+        identityLock.withLock { identities = identities.filter { seen.contains($0.key) } }
+        return result
+    }
+
+    private func identity(of pid: Int32, bundleID: String) -> ProcessIdentity {
+        if let known = identityLock.withLock({ identities[pid] }) { return known }
+        let fresh = resolver.identity(of: pid, bundleID: bundleID)
+        identityLock.withLock { identities[pid] = fresh }
+        return fresh
     }
 
     private static func describe(_ id: AudioObjectID) -> DeviceInfo? {
@@ -110,33 +162,6 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             id, AudioObject.address(kAudioDevicePropertyMute, scope: scope), default: UInt32(0)
         )
         return (value ?? 0) != 0
-    }
-
-    /// The devices that some process other than this one is playing to now.
-    private static func devicesWithOtherOutput() -> Set<DeviceUID> {
-        let own = getpid()
-        let processes = (try? AudioObject.getArray(
-            AudioObject.system, AudioObject.address(kAudioHardwarePropertyProcessObjectList), of: AudioObjectID.self
-        )) ?? []
-        var result: Set<DeviceUID> = []
-        for process in processes {
-            let pid = (try? AudioObject.get(process, AudioObject.address(kAudioProcessPropertyPID), default: pid_t(0))) ?? 0
-            guard pid != own else { continue }
-            let running = (try? AudioObject.get(
-                process, AudioObject.address(kAudioProcessPropertyIsRunningOutput), default: UInt32(0)
-            )) ?? 0
-            guard running != 0 else { continue }
-            let devices = (try? AudioObject.getArray(
-                process, AudioObject.address(kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput),
-                of: AudioObjectID.self
-            )) ?? []
-            for device in devices {
-                if let uid = try? AudioObject.getString(device, AudioObject.address(kAudioDevicePropertyDeviceUID)) {
-                    result.insert(uid)
-                }
-            }
-        }
-        return result
     }
 
     // MARK: Commands
@@ -215,10 +240,42 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             listen(system, AudioObject.address(kAudioHardwarePropertyServiceRestarted), into: &systemListeners) {
                 [weak self] in
                 self?.registerDeviceListeners()
+                self?.registerProcessListeners()
                 self?.continuation?.yield(.serviceRestarted)
+            }
+            listen(system, AudioObject.address(kAudioHardwarePropertyProcessObjectList), into: &systemListeners) {
+                [weak self] in
+                self?.registerProcessListeners()
+                self?.continuation?.yield(.processesChanged)
             }
         }
         registerDeviceListeners()
+        registerProcessListeners()
+    }
+
+    /// One pair of listeners per process that has audio open: whether it is
+    /// playing, and to which devices. Only processes that came or went are
+    /// touched, so a busy browser does not make this churn.
+    private func registerProcessListeners() {
+        let objects = Set((try? AudioObject.getArray(
+            AudioObject.system, AudioObject.address(kAudioHardwarePropertyProcessObjectList), of: AudioObjectID.self
+        )) ?? [])
+        for (object, listeners) in processListeners where !objects.contains(object) {
+            listeners.forEach { $0.remove() }
+            processListeners[object] = nil
+        }
+        for object in objects where processListeners[object] == nil {
+            var listeners: [Listener] = []
+            for address in [
+                AudioObject.address(kAudioProcessPropertyIsRunningOutput),
+                AudioObject.address(kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput),
+            ] {
+                listen(object, address, into: &listeners) { [weak self] in
+                    self?.continuation?.yield(.processesChanged)
+                }
+            }
+            processListeners[object] = listeners
+        }
     }
 
     /// The listeners on the two default devices. They are replaced whenever
