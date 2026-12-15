@@ -19,7 +19,8 @@ struct sc_strip {
     std::atomic<float> input_peak{0.0f};
     std::atomic<float> output_peak{0.0f};
     std::atomic<float> limiter_low{1.0f};
-    std::atomic<float> meter_peak{0.0f};
+    std::atomic<float> meter_input_peak{0.0f};
+    std::atomic<float> meter_output_peak{0.0f};
     std::atomic<float> meter_limiter_low{1.0f};
     std::atomic<uint32_t> nan_guard_hits{0};
 };
@@ -89,7 +90,7 @@ void MeterInput(sc_strip *strip, const float *in, uint32_t in_channels,
         }
     }
     RaisePeak(strip->input_peak, peak);
-    RaisePeak(strip->meter_peak, peak);
+    RaisePeak(strip->meter_input_peak, peak);
     if (guard_hits > 0) {
         strip->nan_guard_hits.fetch_add(guard_hits, std::memory_order_relaxed);
     }
@@ -140,7 +141,8 @@ void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out) {
 }
 
 void sc_strip_read_meter(sc_strip *strip, sc_strip_meter *out) {
-    out->peak = strip->meter_peak.exchange(0.0f, std::memory_order_relaxed);
+    out->input_peak = strip->meter_input_peak.exchange(0.0f, std::memory_order_relaxed);
+    out->output_peak = strip->meter_output_peak.exchange(0.0f, std::memory_order_relaxed);
     out->limiter_reduction = strip->meter_limiter_low.exchange(1.0f, std::memory_order_relaxed);
 }
 
@@ -227,7 +229,8 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
 
     RaisePeak(strip->input_peak, input_peak);
     RaisePeak(strip->output_peak, output_peak);
-    RaisePeak(strip->meter_peak, output_peak);
+    RaisePeak(strip->meter_input_peak, input_peak);
+    RaisePeak(strip->meter_output_peak, output_peak);
     if (limiter_low < 1.0f) {
         LowerFloor(strip->limiter_low, limiter_low);
         LowerFloor(strip->meter_limiter_low, limiter_low);

@@ -151,7 +151,8 @@ import Testing
 
         var meter = sc_strip_meter()
         sc_strip_read_meter(strip, &meter)
-        #expect(meter.peak == 0.6)
+        #expect(meter.input_peak == 0.6)
+        #expect(meter.output_peak == 0)
 
         var stats = sc_strip_stats()
         sc_strip_read_stats(strip, &stats)

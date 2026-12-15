@@ -26,10 +26,21 @@ public final class DeviceVolumeSession: RunningSession, @unchecked Sendable {
         io.setGain(gain)
     }
 
+    public func setProcesses(_ processes: [Int32]) {
+        lock.lock()
+        current.processes = processes
+        lock.unlock()
+    }
+
     public func health() -> SessionHealth {
         let stats = io.stats()
-        return SessionHealth(callbacks: stats.callbacks, inputPeak: stats.input_peak, nanGuardHits: stats.nan_guard_hits)
+        return SessionHealth(
+            callbacks: stats.callbacks, inputPeak: stats.input_peak, nanGuardHits: stats.nan_guard_hits,
+            limiterReduction: stats.limiter_reduction
+        )
     }
+
+    public func meter() -> MeterLevel { .silent }
 
     public func stop() async {
         io.setGain(0)

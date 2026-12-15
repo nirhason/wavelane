@@ -9,26 +9,50 @@ public struct SessionSpec: Sendable, Equatable {
     public enum Kind: String, Sendable {
         /// Software volume for a whole output device.
         case deviceVolume
+        /// One app's own strip: its processes are muted at the tap and
+        /// re-rendered through a gain.
+        case app
+        /// Listens to one app for its level meter. Mutes nothing, renders nothing.
+        case meter
     }
 
     public let kind: Kind
     public let deviceUID: DeviceUID
     public let sampleRate: Double
     public var gain: Float
+    /// The app's bundle identifier; nil for a device session.
+    public let appID: String?
+    /// For an app or a meter: the processes that are tapped. For a device:
+    /// the processes left out of its tap, because a strip of their own
+    /// renders them. Ascending.
+    public var processes: [Int32]
 
-    public init(kind: Kind, deviceUID: DeviceUID, sampleRate: Double, gain: Float) {
+    public init(
+        kind: Kind, deviceUID: DeviceUID, sampleRate: Double, gain: Float,
+        appID: String? = nil, processes: [Int32] = []
+    ) {
         self.kind = kind
         self.deviceUID = deviceUID
         self.sampleRate = sampleRate
         self.gain = gain
+        self.appID = appID
+        self.processes = processes
     }
 
     /// Two specs with the same identity are the same session: a difference in
-    /// anything else (gain) is applied live. A different identity means tear
-    /// down and rebuild, which is why the sample rate is part of it.
+    /// anything else (gain, processes) is applied live. A different identity
+    /// means tear down and rebuild, which is why the sample rate is part of it.
     public var identity: String {
         // Never trap on a rate a driver made up (NaN, infinity).
-        "\(kind.rawValue):\(deviceUID):\(Int(exactly: sampleRate.rounded()) ?? 0)"
+        let rate = Int(exactly: sampleRate.rounded()) ?? 0
+        guard let appID else { return "\(kind.rawValue):\(deviceUID):\(rate)" }
+        return "\(kind.rawValue):\(appID)@\(deviceUID):\(rate)"
+    }
+
+    /// What the session is about, whatever device or rate it runs at. A new
+    /// spec with the subject of a running session replaces that session.
+    var subject: String {
+        "\(kind.rawValue):\(appID ?? deviceUID)"
     }
 }
 
@@ -36,18 +60,41 @@ public struct SessionHealth: Sendable, Equatable {
     public var callbacks: UInt64
     public var inputPeak: Float
     public var nanGuardHits: UInt32
+    /// Lowest limiter gain since the previous read; 1 when it never acted.
+    public var limiterReduction: Float
 
-    public init(callbacks: UInt64, inputPeak: Float, nanGuardHits: UInt32) {
+    public init(callbacks: UInt64, inputPeak: Float, nanGuardHits: UInt32, limiterReduction: Float = 1) {
         self.callbacks = callbacks
         self.inputPeak = inputPeak
         self.nanGuardHits = nanGuardHits
+        self.limiterReduction = limiterReduction
     }
+}
+
+/// What a level meter draws for one session, since it was last read.
+public struct MeterLevel: Sendable, Equatable {
+    /// 0...1 and above: the loudest sample that reached the output, or, for a
+    /// session that only listens, the loudest that came in.
+    public var peak: Float
+    /// Lowest limiter gain; below 1 means the boost was being held back.
+    public var limiterReduction: Float
+
+    public init(peak: Float, limiterReduction: Float = 1) {
+        self.peak = peak
+        self.limiterReduction = limiterReduction
+    }
+
+    public static let silent = MeterLevel(peak: 0)
 }
 
 public protocol RunningSession: Sendable {
     var spec: SessionSpec { get }
     func setGain(_ gain: Float)
+    /// Replaces the spec's process list on the running session, without a rebuild.
+    func setProcesses(_ processes: [Int32])
     func health() -> SessionHealth
+    /// For the level meter. Kept apart from `health()`: each resets only its own peaks.
+    func meter() -> MeterLevel
     /// Fades out over 20 ms, then tears down.
     func stop() async
     /// Forgets every Core Audio object without calling the audio system.

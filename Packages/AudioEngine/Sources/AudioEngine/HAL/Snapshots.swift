@@ -69,6 +69,14 @@ public struct DeviceInfo: Sendable, Equatable, Identifiable {
         isAlive && outputChannels > 0 && inputChannels == 0 && !hasHardwareOutputVolume
             && sampleRate.isFinite && sampleRate >= 1
     }
+
+    /// Whether an app's own strip, or its meter, can run on this device.
+    ///
+    /// The same caution as for software volume: an output that also has
+    /// inputs waits until the place of the tap among them has been measured.
+    public var supportsAppSessions: Bool {
+        isAlive && outputChannels > 0 && inputChannels == 0 && sampleRate.isFinite && sampleRate >= 1
+    }
 }
 
 /// The app a helper process works for.

@@ -45,4 +45,12 @@ import Testing
         #expect(text == "deviceNotFound(\(Log.tag(headset)))")
         #expect(Log.describe(SessionError.permissionDenied) == "permissionDenied")
     }
+
+    @Test func anAppSessionNameHidesTheAppAndTheDevice() {
+        let name = Log.name(ofSession: "app:com.apple.Music@AA-BB-CC-DD-EE-FF:output:48000")
+        #expect(name.hasPrefix("app:dev-"))
+        #expect(name.hasSuffix(":48000"))
+        #expect(!name.contains("Music"))
+        #expect(!name.contains("AA-BB"))
+    }
 }

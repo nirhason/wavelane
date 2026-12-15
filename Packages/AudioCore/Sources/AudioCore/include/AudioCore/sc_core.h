@@ -65,8 +65,8 @@ typedef struct sc_strip_stats {
 /// What a level meter draws. Kept apart from the stats so that the meter's
 /// reader and the watchdog never take each other's peaks.
 typedef struct sc_strip_meter {
-    float peak;              // output peak since the previous read (input peak
-                             // for a strip that renders nothing), then reset
+    float input_peak;        // what came in, before the gain; peak since the previous read
+    float output_peak;       // what went out; 0 for a strip that renders nothing
     float limiter_reduction; // lowest limiter gain since the previous read
 } sc_strip_meter;
 

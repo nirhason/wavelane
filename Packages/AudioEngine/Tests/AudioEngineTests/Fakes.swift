@@ -23,8 +23,30 @@ final class FakeSession: RunningSession, @unchecked Sendable {
     private var abandons = 0
     private var fakeCallbacks: UInt64 = 0
     private var fakePeak: Float = 0
+    private var processLists: [[Int32]] = []
+    private var fakeMeter = MeterLevel.silent
+    private var meterReads = 0
 
     init(spec: SessionSpec) { current = spec }
+
+    /// Every list handed to `setProcesses`, oldest first.
+    var setProcessesCalls: [[Int32]] { lock.withLock { processLists } }
+    var meterReadCount: Int { lock.withLock { meterReads } }
+
+    /// What the next `meter()` reports; like the real one, it is read once.
+    func reportMeter(_ level: MeterLevel) { lock.withLock { fakeMeter = level } }
+
+    func setProcesses(_ processes: [Int32]) {
+        lock.withLock { current.processes = processes; processLists.append(processes) }
+    }
+
+    func meter() -> MeterLevel {
+        lock.withLock {
+            meterReads += 1
+            defer { fakeMeter = .silent }
+            return fakeMeter
+        }
+    }
 
     var spec: SessionSpec { lock.withLock { current } }
     var setGainCalls: [Float] { lock.withLock { gains } }

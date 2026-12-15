@@ -139,11 +139,13 @@ import Testing
         // The watchdog's read above did not take the meter's peak away.
         var meter = sc_strip_meter()
         sc_strip_read_meter(strip, &meter)
-        #expect(meter.peak == 0.375)
+        #expect(meter.output_peak == 0.375)
+        #expect(meter.input_peak == 0.75)
         #expect(meter.limiter_reduction == 1)
 
         sc_strip_read_meter(strip, &meter)
-        #expect(meter.peak == 0)
+        #expect(meter.output_peak == 0)
+        #expect(meter.input_peak == 0)
     }
 
     @Test func theMeterShowsHowFarTheLimiterTurnedDown() {
@@ -154,6 +156,6 @@ import Testing
         var meter = sc_strip_meter()
         sc_strip_read_meter(strip, &meter)
         #expect(abs(meter.limiter_reduction - 0.5) < 1e-4)
-        #expect(abs(meter.peak - SC_LIMITER_CEILING) < 1e-5)
+        #expect(abs(meter.output_peak - SC_LIMITER_CEILING) < 1e-5)
     }
 }
