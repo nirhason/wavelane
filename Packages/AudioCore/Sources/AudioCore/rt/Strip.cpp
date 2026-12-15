@@ -63,10 +63,17 @@ inline void LowerFloor(std::atomic<float> &floor, float value) SC_REALTIME {
 }
 
 // The sample an output channel takes from this input frame, with NaN and Inf
-// replaced by silence.
+// replaced by silence. A mono input feeds every output channel; otherwise
+// channel c takes input channel c, and an output with more channels than the
+// input (stereo into surround) gets silence in the rest.
 inline float InputSample(const float *in, uint32_t in_channels, uint32_t frame,
                          uint32_t channel, uint32_t &guard_hits) SC_REALTIME {
-    const float sample = in[frame * in_channels + (channel % in_channels)];
+    if (in_channels == 1) {
+        channel = 0;
+    } else if (channel >= in_channels) {
+        return 0.0f;
+    }
+    const float sample = in[frame * in_channels + channel];
     if (IsNotFinite(sample)) {
         ++guard_hits;
         return 0.0f;

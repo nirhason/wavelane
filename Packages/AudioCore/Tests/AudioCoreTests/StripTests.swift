@@ -56,6 +56,27 @@ import Testing
         #expect(output == [0.1, 0.1, 0.2, 0.2, 0.3, 0.3])
     }
 
+    /// An app's strip hears the app as stereo. On a surround output that
+    /// belongs in the front pair only: copied round, the left channel would
+    /// also come out of the centre and a rear speaker.
+    @Test func stereoIntoSurroundFillsOnlyTheFrontPair() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let input: [Float] = [0.1, 0.2, 0.3, 0.4]
+        var output = [Float](repeating: 9, count: 12)
+        sc_strip_process(strip, input, 2, &output, 6, 2)
+        #expect(output == [0.1, 0.2, 0, 0, 0, 0, 0.3, 0.4, 0, 0, 0, 0])
+    }
+
+    @Test func moreInputChannelsThanOutputKeepsTheFirstOnes() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let input: [Float] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+        var output = [Float](repeating: 9, count: 4)
+        sc_strip_process(strip, input, 3, &output, 2, 2)
+        #expect(output == [0.1, 0.2, 0.4, 0.5])
+    }
+
     @Test func nullInputWritesSilence() {
         let strip = makeStrip()
         defer { sc_strip_destroy(strip) }

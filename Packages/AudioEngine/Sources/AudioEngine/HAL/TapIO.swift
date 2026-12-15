@@ -7,6 +7,8 @@ public enum SessionError: Error, Equatable, Sendable {
     /// Not interleaved Float32, or no output stream.
     case unsupportedFormat(String)
     case permissionDenied
+    /// None of the app's processes is running any more.
+    case noProcesses
     case hal(HALError)
 }
 
@@ -16,31 +18,40 @@ public enum SessionError: Error, Equatable, Sendable {
 /// device's IO thread: it reads the tapped audio as input and writes the
 /// processed audio to the device as output. The render code is the C function
 /// `sc_strip_ioproc`; nothing in Swift runs on the audio thread.
+///
+/// With no output device the aggregate holds the tap alone: the IOProc is
+/// given no output and the strip only counts and meters what comes in.
+/// (Written 2026-12-16 from the documented shape; not yet run on a real
+/// system, see spike 17.)
 final class TapIO: @unchecked Sendable {
     private let lock = NSLock()
     private var strip: OpaquePointer?
+    private let description: CATapDescription
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
     private var running = false
     private var gain: Float = 1
 
-    init(tap: CATapDescription, name: String, outputDeviceUID: DeviceUID, sampleRate: Double) throws {
-        guard let device = AudioObject.device(forUID: outputDeviceUID) else {
-            throw SessionError.deviceNotFound(outputDeviceUID)
-        }
-        let streams = (try? AudioObject.getArray(
-            device, AudioObject.address(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeOutput),
-            of: AudioObjectID.self
-        )) ?? []
-        guard let stream = streams.first else { throw SessionError.unsupportedFormat("no output stream") }
-        let outputFormat = try Self.wrap {
-            try AudioObject.get(
-                stream, AudioObject.address(kAudioStreamPropertyVirtualFormat), default: AudioStreamBasicDescription()
-            )
-        }
-        guard Self.isInterleavedFloat32(outputFormat) else {
-            throw SessionError.unsupportedFormat("output stream is not interleaved Float32")
+    init(tap: CATapDescription, name: String, outputDeviceUID: DeviceUID?, sampleRate: Double) throws {
+        description = tap
+        if let outputDeviceUID {
+            guard let device = AudioObject.device(forUID: outputDeviceUID) else {
+                throw SessionError.deviceNotFound(outputDeviceUID)
+            }
+            let streams = (try? AudioObject.getArray(
+                device, AudioObject.address(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeOutput),
+                of: AudioObjectID.self
+            )) ?? []
+            guard let stream = streams.first else { throw SessionError.unsupportedFormat("no output stream") }
+            let outputFormat = try Self.wrap {
+                try AudioObject.get(
+                    stream, AudioObject.address(kAudioStreamPropertyVirtualFormat), default: AudioStreamBasicDescription()
+                )
+            }
+            guard Self.isInterleavedFloat32(outputFormat) else {
+                throw SessionError.unsupportedFormat("output stream is not interleaved Float32")
+            }
         }
 
         tap.name = name
@@ -71,24 +82,28 @@ final class TapIO: @unchecked Sendable {
 
     deinit { stop() }
 
-    /// The dictionary the M0 spike validated on macOS 27.
+    /// With an output device, the dictionary the M0 spike validated on
+    /// macOS 27. Without one, the tap alone.
     static func aggregateDescription(
-        uid: String, name: String, outputDeviceUID: DeviceUID, tapUUID: UUID
+        uid: String, name: String, outputDeviceUID: DeviceUID?, tapUUID: UUID
     ) -> [String: Any] {
-        [
+        var description: [String: Any] = [
             kAudioAggregateDeviceUIDKey: uid,
             kAudioAggregateDeviceNameKey: name,
-            kAudioAggregateDeviceMainSubDeviceKey: outputDeviceUID,
-            kAudioAggregateDeviceClockDeviceKey: outputDeviceUID,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputDeviceUID]],
             kAudioAggregateDeviceTapListKey: [[
                 kAudioSubTapUIDKey: tapUUID.uuidString,
                 kAudioSubTapDriftCompensationKey: true,
             ]],
         ]
+        if let outputDeviceUID {
+            description[kAudioAggregateDeviceMainSubDeviceKey] = outputDeviceUID
+            description[kAudioAggregateDeviceClockDeviceKey] = outputDeviceUID
+            description[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: outputDeviceUID]]
+        }
+        return description
     }
 
     static func isInterleavedFloat32(_ format: AudioStreamBasicDescription) -> Bool {
@@ -134,6 +149,35 @@ final class TapIO: @unchecked Sendable {
         defer { lock.unlock() }
         self.gain = gain
         if let strip, running { sc_strip_set_gain(strip, gain) }
+    }
+
+    /// Replaces the running tap's process list: the processes tapped, or for
+    /// a tap on a whole device the processes left out. IO keeps running.
+    func setProcesses(_ processes: [AudioObjectID]) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard tapID != kAudioObjectUnknown else { return }
+        description.processes = processes
+        var address = AudioObject.address(kAudioTapPropertyDescription)
+        var reference: CATapDescription = description
+        let status = withUnsafePointer(to: &reference) { pointer in
+            AudioObjectSetPropertyData(
+                tapID, &address, 0, nil, UInt32(MemoryLayout<CATapDescription>.size), pointer
+            )
+        }
+        if status != noErr {
+            Log.sessions.error("could not change a tap's process list: \(status)")
+        }
+    }
+
+    /// The meter's own peaks, reset on every read: one reader only, and not
+    /// the reader of `stats()`. Safe from any thread; silent once stopped.
+    func meter() -> sc_strip_meter {
+        lock.lock()
+        defer { lock.unlock() }
+        var meter = sc_strip_meter(input_peak: 0, output_peak: 0, limiter_reduction: 1)
+        if let strip { sc_strip_read_meter(strip, &meter) }
+        return meter
     }
 
     /// Peaks reset on every read: one reader only.

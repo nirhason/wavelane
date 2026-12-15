@@ -1,0 +1,129 @@
+import CoreAudio
+import Foundation
+
+/// A session on the real audio system. All three kinds are one tap read by
+/// one IOProc; they differ in what is tapped and whether it is muted:
+///
+/// - an output's software volume taps everything playing to the device,
+///   except this app and the apps that have a strip of their own, muted;
+/// - an app's strip taps that app's processes, muted, and re-renders them;
+/// - a meter session taps an app's processes without muting and renders nothing.
+public final class TapSession: RunningSession, @unchecked Sendable {
+    private let io: TapIO
+    private let lock = NSLock()
+    private var current: SessionSpec
+
+    init(spec: SessionSpec, io: TapIO) {
+        current = spec
+        self.io = io
+    }
+
+    public var spec: SessionSpec {
+        lock.lock()
+        defer { lock.unlock() }
+        return current
+    }
+
+    public func setGain(_ gain: Float) {
+        lock.lock()
+        current.gain = gain
+        lock.unlock()
+        io.setGain(gain)
+    }
+
+    /// Edits the running tap's process list (spike 8: no gap in the audio).
+    /// A process that has exited since the list was made is left out.
+    public func setProcesses(_ processes: [Int32]) {
+        lock.lock()
+        current.processes = processes
+        let kind = current.kind
+        lock.unlock()
+        guard let own = AudioObject.processObject(forPID: getpid()) else { return }
+        let objects = processes.compactMap { AudioObject.processObject(forPID: $0) }
+        io.setProcesses(SystemSessionBuilder.tapProcesses(for: kind, own: own, objects: objects))
+    }
+
+    public func health() -> SessionHealth {
+        let stats = io.stats()
+        return SessionHealth(
+            callbacks: stats.callbacks, inputPeak: stats.input_peak, nanGuardHits: stats.nan_guard_hits,
+            limiterReduction: stats.limiter_reduction
+        )
+    }
+
+    /// What is heard: after the gain for a session that renders, and what
+    /// the app is putting out for one that only listens.
+    public func meter() -> MeterLevel {
+        let meter = io.meter()
+        if spec.kind == .meter { return MeterLevel(peak: meter.input_peak) }
+        return MeterLevel(peak: meter.output_peak, limiterReduction: meter.limiter_reduction)
+    }
+
+    public func stop() async {
+        io.setGain(0)
+        try? await Task.sleep(for: .milliseconds(20))
+        io.stop()
+    }
+
+    public func abandon() {
+        io.abandon()
+    }
+}
+
+/// Builds real sessions on the Core Audio HAL.
+public struct SystemSessionBuilder: SessionBuilding {
+    public init() {}
+
+    public func makeSession(_ spec: SessionSpec) async throws -> any RunningSession {
+        guard AudioObject.device(forUID: spec.deviceUID) != nil else {
+            throw SessionError.deviceNotFound(spec.deviceUID)
+        }
+        guard let own = AudioObject.processObject(forPID: getpid()) else {
+            throw SessionError.hal(HALError(operation: "find own process object", status: -1))
+        }
+        let objects = spec.processes.compactMap { AudioObject.processObject(forPID: $0) }
+        let processes = Self.tapProcesses(for: spec.kind, own: own, objects: objects)
+
+        let tap: CATapDescription
+        switch spec.kind {
+        case .deviceVolume:
+            tap = CATapDescription(excludingProcesses: processes, deviceUID: spec.deviceUID, stream: 0)
+            tap.muteBehavior = .mutedWhenTapped
+        case .app:
+            // Every process of the app has gone since the plan was made.
+            guard !processes.isEmpty else { throw SessionError.noProcesses }
+            tap = CATapDescription(stereoMixdownOfProcesses: processes)
+            tap.muteBehavior = .mutedWhenTapped
+        case .meter:
+            guard !processes.isEmpty else { throw SessionError.noProcesses }
+            tap = CATapDescription(stereoMixdownOfProcesses: processes)
+            tap.muteBehavior = .unmuted
+        }
+
+        let io = try TapIO(
+            tap: tap, name: SessionNaming.prefix + spec.identity,
+            // A session that only listens opens no output device.
+            outputDeviceUID: spec.kind == .meter ? nil : spec.deviceUID, sampleRate: spec.sampleRate
+        )
+        io.setGain(spec.gain)
+        do {
+            try io.start()
+        } catch {
+            io.stop()
+            throw error
+        }
+        return TapSession(spec: spec, io: io)
+    }
+
+    /// The process objects a tap of this kind is given.
+    ///
+    /// An output's tap lists what it leaves out, and our own process is
+    /// always among them: tapped, we would capture and mute what we render.
+    /// For the same reason an app's tap never holds our own process.
+    static func tapProcesses(
+        for kind: SessionSpec.Kind, own: AudioObjectID, objects: [AudioObjectID]
+    ) -> [AudioObjectID] {
+        let others = objects.filter { $0 != own }
+        return kind == .deviceVolume ? [own] + others : others
+    }
+}
