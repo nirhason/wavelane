@@ -1,6 +1,27 @@
 import AudioEngine
 import Observation
 
+/// What the panel talks to: the engine, or in development a stand-in that
+/// touches no audio at all.
+struct MixerBackend: Sendable {
+    var apply: @Sendable (EngineCommand) async -> Void
+    var current: @Sendable () async -> EngineSnapshot
+    var snapshots: @Sendable () -> AsyncStream<EngineSnapshot>
+    /// Level meters, read around the engine; see `MeterBoard`.
+    var meters: @Sendable () -> [String: MeterLevel]
+}
+
+extension MixerBackend {
+    init(engine: Engine) {
+        self.init(
+            apply: { await engine.apply($0) },
+            current: { await engine.currentSnapshot() },
+            snapshots: { engine.snapshots },
+            meters: { engine.meters.read() }
+        )
+    }
+}
+
 /// What the panel shows and the one way it changes anything: by sending the
 /// engine a command. The UI never touches audio itself.
 @MainActor @Observable
@@ -24,18 +45,26 @@ final class MixerModel {
 
     static let throttleInterval: Duration = .milliseconds(30)
 
-    init(engine: Engine) {
+    /// The panel's level meters; they run only while it is on screen.
+    let meters: MeterModel
+
+    convenience init(engine: Engine) {
+        self.init(backend: MixerBackend(engine: engine))
+    }
+
+    init(backend: MixerBackend) {
+        meters = MeterModel(source: backend.meters)
         // One consumer, so commands reach the engine in the order they were sent.
         let (stream, continuation) = AsyncStream.makeStream(of: Request.self)
         commands = continuation
         Task {
             for await request in stream {
-                await engine.apply(request.command)
-                if let completion = request.completion { completion(await engine.currentSnapshot()) }
+                await backend.apply(request.command)
+                if let completion = request.completion { completion(await backend.current()) }
             }
         }
         Task { [weak self] in
-            for await snapshot in engine.snapshots {
+            for await snapshot in backend.snapshots() {
                 guard let self else { return }
                 self.snapshot = snapshot
                 self.onSnapshot?(snapshot)

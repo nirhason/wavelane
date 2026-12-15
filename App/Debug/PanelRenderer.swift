@@ -1,0 +1,100 @@
+#if DEBUG
+import AppKit
+import SwiftUI
+
+/// Development aid (`--sample-data --render-panel <folder>`): draws the
+/// panel, the volume display and the menu-bar icon into picture files
+/// without putting anything on screen, then quits. Liquid Glass needs the
+/// screen behind it, so a plain sheet stands in for it here.
+@MainActor
+enum PanelRenderer {
+    static func run(model: MixerModel, folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        model.meters.start()
+        var windows: [NSWindow] = []
+        var jobs: [(NSView, URL)] = []
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for hidden in [false, true] {
+                let view = sheet(MixerView(model: model, showHidden: hidden), radius: Glass.panelCornerRadius)
+                jobs.append((host(view, appearance, &windows), folder.appendingPathComponent("panel-\(name)\(hidden ? "-hidden" : "").png")))
+            }
+            // A short screen: the list scrolls, and asking for the hidden
+            // apps brings them into view.
+            let short = PanelLayout()
+            short.maxListHeight = 200
+            let scrolled = sheet(MixerView(model: model, layout: short, showHidden: true), radius: Glass.panelCornerRadius)
+            jobs.append((host(scrolled, appearance, &windows), folder.appendingPathComponent("panel-\(name)-short.png")))
+            let state = VolumeHUDState()
+            state.level = 0.578125
+            state.deviceName = "DELL U2723QE"
+            let hud = sheet(VolumeHUDView(state: state), radius: VolumeHUDView.size.height / 2)
+            jobs.append((host(hud, appearance, &windows), folder.appendingPathComponent("hud-\(name).png")))
+            jobs.append((host(symbols, appearance, &windows), folder.appendingPathComponent("symbols-\(name).png")))
+        }
+        // Time for the sample data to arrive and the meters to move.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            for (view, url) in jobs { write(view, to: url) }
+            _ = windows
+            exit(0)
+        }
+    }
+
+    private static func sheet(_ content: some View, radius: CGFloat) -> some View {
+        content
+            .background(Color(nsColor: .windowBackgroundColor).opacity(0.92), in: .rect(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
+            .padding(24)
+            .background(LinearGradient(
+                colors: [Color(red: 0.42, green: 0.55, blue: 0.78), Color(red: 0.78, green: 0.62, blue: 0.68)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            ))
+    }
+
+    /// The menu-bar icon at a few volumes and muted, six times its size.
+    private static var symbols: some View {
+        HStack(spacing: 18) {
+            ForEach([Float(0), 0.5, 1], id: \.self) { level in
+                Image(nsImage: MenuBarSymbol.image(level: level, muted: false))
+                    .renderingMode(.template).interpolation(.high).resizable()
+                    .frame(width: 22 * 6, height: 18 * 6)
+            }
+            Image(nsImage: MenuBarSymbol.image(level: 0.5, muted: true))
+                .renderingMode(.template).interpolation(.high).resizable()
+                .frame(width: 22 * 6, height: 18 * 6)
+            HStack(spacing: 14) {
+                Image(nsImage: MenuBarSymbol.image(level: 0.6, muted: false)).renderingMode(.template)
+                Image(nsImage: MenuBarSymbol.image(level: 0.6, muted: true)).renderingMode(.template)
+                Image(systemName: "wifi")
+                Image(systemName: "battery.75percent")
+            }
+        }
+        .foregroundStyle(.primary)
+        .padding(24)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private static func host(_ view: some View, _ appearance: NSAppearance.Name, _ windows: inout [NSWindow]) -> NSView {
+        let hosting = NSHostingView(rootView: view)
+        let window = NSWindow(
+            contentRect: NSRect(x: -20_000, y: -20_000, width: 500, height: 700),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.appearance = NSAppearance(named: appearance)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        windows.append(window)
+        return hosting
+    }
+
+    private static func write(_ view: NSView, to url: URL) {
+        view.layoutSubtreeIfNeeded()
+        let size = view.fittingSize
+        view.window?.setContentSize(size)
+        view.frame = NSRect(origin: .zero, size: size)
+        view.layoutSubtreeIfNeeded()
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: url)
+    }
+}
+#endif

@@ -9,39 +9,41 @@ final class VolumeHUDState {
     var deviceName = ""
 }
 
+/// A small pill: glyph, device, one thin bar.
 struct VolumeHUDView: View {
-    static let size = CGSize(width: 240, height: 56)
-    static let segments = 16
+    static let size = CGSize(width: 250, height: 56)
 
     let state: VolumeHUDState
 
-    /// How full segment `index` is, 0...1. A fine key press is a quarter segment.
-    static func fill(ofSegment index: Int, level: Float) -> Float {
-        min(1, max(0, level * Float(segments) - Float(index)))
+    /// How much of the bar is filled, 0...1.
+    static func barFraction(level: Float, muted: Bool) -> CGFloat {
+        guard !muted, level.isFinite else { return 0 }
+        return CGFloat(min(1, max(0, level)))
     }
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: Symbols.volume(level: state.level, muted: state.muted))
                 .font(.system(size: 18, weight: .medium))
-                .frame(width: 26)
+                .frame(width: 28)
                 .contentTransition(.symbolEffect(.replace))
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 7) {
                 Text(state.deviceName)
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                HStack(spacing: 2) {
-                    ForEach(0..<Self.segments, id: \.self) { index in
-                        let fill = state.muted ? 0 : Self.fill(ofSegment: index, level: state.level)
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Color.primary.opacity(0.2 + 0.8 * Double(fill)))
-                            .frame(height: 5)
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.18))
+                        Capsule()
+                            .fill(Color.primary)
+                            .frame(width: geometry.size.width * Self.barFraction(level: state.level, muted: state.muted))
                     }
                 }
+                .frame(height: 4)
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 20)
         .frame(width: Self.size.width, height: Self.size.height)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Volume")

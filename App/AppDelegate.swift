@@ -22,6 +22,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !isHostingTests else { return }
 
+        #if DEBUG
+        // Development aid: the panel over made-up apps. Nothing in this mode
+        // touches the audio system, the saved settings or the media keys.
+        if CommandLine.arguments.contains("--sample-data") {
+            let model = MixerModel(backend: SampleEngine().backend)
+            if let flag = CommandLine.arguments.firstIndex(of: "--render-panel"), CommandLine.arguments.count > flag + 1 {
+                self.model = model
+                PanelRenderer.run(model: model, folder: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+                return
+            }
+            let controller = StatusItemController(model: model)
+            controller.showsHiddenApps = CommandLine.arguments.contains("--show-hidden")
+            self.model = model
+            statusItemController = controller
+            showDevelopmentAids(controller: controller)
+            return
+        }
+        #endif
+
         let engine = Engine.live()
         let model = MixerModel(engine: engine)
         let controller = StatusItemController(model: model)

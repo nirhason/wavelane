@@ -1,49 +1,71 @@
 import AudioEngine
 import SwiftUI
 
+/// The panel under the menu-bar icon, in the Clear design: the system's
+/// output, input and sound effects, then one row per app.
 struct MixerView: View {
     let model: MixerModel
+    var layout = PanelLayout()
+    @State var showHidden = false
     var onHeightChange: (CGFloat) -> Void = { _ in }
     var onShowPermissions: () -> Void = {}
 
     private var snapshot: EngineSnapshot { model.snapshot }
+    private var meters: MeterModel { model.meters }
+    private var sections: AppSections { AppSections(snapshot.apps) }
+    private var outputIsSoftware: Bool { snapshot.output.control == .software }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("System")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                EndpointRow(
+                    title: "Output", isInput: false,
+                    devices: model.outputDevices, selected: model.device(snapshot.output.deviceUID),
+                    state: snapshot.output,
+                    meter: { [meters] in meters.reading(MeterBoard.outputKey) },
+                    onSelect: { model.send(.selectDevice($0, role: .output)) },
+                    onLevel: { level, final in sendLevel(.setOutputLevel(level), key: "output", final: final) },
+                    onMute: { model.send(.setOutputMuted($0)) }
+                )
+                if outputIsSoftware { outputNotice }
+                EndpointRow(
+                    title: "Input", isInput: true,
+                    devices: model.inputDevices, selected: model.device(snapshot.input.deviceUID),
+                    state: snapshot.input,
+                    onSelect: { model.send(.selectDevice($0, role: .input)) },
+                    onLevel: { level, final in sendLevel(.setInputLevel(level), key: "input", final: final) },
+                    onMute: { model.send(.setInputMuted($0)) }
+                )
+                EndpointRow(
+                    title: "Sound Effects", isInput: false,
+                    devices: model.outputDevices, selected: model.device(snapshot.systemOutputUID),
+                    state: nil,
+                    onSelect: { model.send(.selectDevice($0, role: .systemOutput)) }
+                )
+            }
 
-            EndpointRow(
-                title: "Output", isInput: false,
-                devices: model.outputDevices, selected: model.device(snapshot.output.deviceUID),
-                state: snapshot.output,
-                onSelect: { model.send(.selectDevice($0, role: .output)) },
-                onLevel: { level, final in sendLevel(.setOutputLevel(level), key: "output", final: final) },
-                onMute: { model.send(.setOutputMuted($0)) }
-            )
-            notice
+            Divider().padding(.vertical, 12)
 
-            Divider()
-            EndpointRow(
-                title: "Input", isInput: true,
-                devices: model.inputDevices, selected: model.device(snapshot.input.deviceUID),
-                state: snapshot.input,
-                onSelect: { model.send(.selectDevice($0, role: .input)) },
-                onLevel: { level, final in sendLevel(.setInputLevel(level), key: "input", final: final) },
-                onMute: { model.send(.setInputMuted($0)) }
-            )
+            // A long list scrolls; a short one takes just the room it needs.
+            ViewThatFits(in: .vertical) {
+                appList
+                ScrollViewReader { proxy in
+                    ScrollView { appList }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .scrollIndicatorsFlash(onAppear: true)
+                        // Asking for the hidden apps must show them, not
+                        // add them somewhere below the fold.
+                        .onAppear { if showHidden { proxy.scrollTo(Self.listEnd, anchor: .bottom) } }
+                        .onChange(of: showHidden) {
+                            guard showHidden else { return }
+                            DispatchQueue.main.async { proxy.scrollTo(Self.listEnd, anchor: .bottom) }
+                        }
+                }
+            }
+            .frame(maxHeight: layout.maxListHeight)
 
-            Divider()
-            EndpointRow(
-                title: "Sound Effects", isInput: false,
-                devices: model.outputDevices, selected: model.device(snapshot.systemOutputUID),
-                state: nil,
-                onSelect: { model.send(.selectDevice($0, role: .systemOutput)) }
-            )
+            Divider().padding(.vertical, 10)
 
-            Divider()
             footer
         }
         .padding(Glass.contentPadding)
@@ -60,27 +82,101 @@ struct MixerView: View {
         }
     }
 
-    /// Why software volume is not working, with the one thing to do about it.
-    @ViewBuilder private var notice: some View {
-        if snapshot.output.control == .software {
-            if snapshot.capturePermission == .denied {
-                // The permissions window explains, links to System Settings,
-                // and can check again once the setting was changed.
-                NoticeRow(text: "Software volume needs audio access", action: "Permissions…", perform: onShowPermissions)
-            } else if snapshot.capturePermission == .requesting {
-                NoticeRow(text: "Waiting for audio access…")
-            } else if case .quarantined = snapshot.softwareVolumeStatus {
-                NoticeRow(text: "Software volume stopped responding", action: "Try Again") {
-                    model.send(.retrySoftwareVolume)
+    // MARK: Apps
+
+    private var appList: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if !outputIsSoftware, !sections.isEmpty, snapshot.capturePermission == .denied {
+                NoticeRow(text: "Wavelane needs audio access to change an app's volume", action: "Permissions…", perform: onShowPermissions)
+                    .padding(.bottom, 3)
+            }
+            if !sections.pinned.isEmpty {
+                caption("Pinned", symbol: "pin.fill")
+                ForEach(sections.pinned) { AppRow(app: $0, model: model, meters: meters) }
+            }
+            HStack(spacing: 6) {
+                caption("Apps", symbol: nil)
+                Spacer()
+                if snapshot.capturePermission == .requesting {
+                    ProgressView().controlSize(.mini)
+                    Text("Waiting for audio access…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 }
+            }
+            .padding(.top, sections.pinned.isEmpty ? 0 : 5)
+            if sections.regular.isEmpty {
+                Text(sections.pinned.isEmpty ? "No app is playing sound" : "No other app is playing sound")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+                    .frame(height: 24)
+            }
+            ForEach(sections.regular) { AppRow(app: $0, model: model, meters: meters) }
+            if showHidden, !sections.hidden.isEmpty {
+                caption("Hidden", symbol: "eye.slash.fill").padding(.top, 5)
+                ForEach(sections.hidden) { AppRow(app: $0, model: model, meters: meters).opacity(0.6) }
+            }
+            Color.clear.frame(height: 0).padding(.top, -9).id(Self.listEnd)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private static let listEnd = "list-end"
+
+    private func caption(_ text: String, symbol: String?) -> some View {
+        HStack(spacing: 4) {
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 8, weight: .semibold))
+            }
+            Text(text).font(.system(size: 11, weight: .semibold))
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    // MARK: Notices
+
+    /// Why software volume is not working, with the one thing to do about it.
+    @ViewBuilder private var outputNotice: some View {
+        if snapshot.capturePermission == .denied {
+            // The permissions window explains, links to System Settings,
+            // and can check again once the setting was changed.
+            NoticeRow(text: "Wavelane needs audio access to change the volume", action: "Permissions…", perform: onShowPermissions)
+        } else if case .quarantined = snapshot.softwareVolumeStatus {
+            NoticeRow(text: "Software volume stopped responding", action: "Try Again") {
+                model.send(.retrySoftwareVolume)
             }
         }
     }
 
+    // MARK: Footer
+
     private var footer: some View {
         HStack {
+            if !sections.hidden.isEmpty {
+                Button {
+                    showHidden.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: showHidden ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8, weight: .bold))
+                        Text(showHidden ? "Hide hidden apps" : "\(sections.hidden.count) hidden")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(height: 22)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showHidden ? "Hide hidden apps" : "Show \(sections.hidden.count) hidden apps")
+            }
             Spacer()
             Menu {
+                if !sections.hidden.isEmpty {
+                    Toggle("Show Hidden Apps", isOn: $showHidden)
+                    Divider()
+                }
                 Button("Permissions…", action: onShowPermissions)
                 Divider()
                 Button("Quit \(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Wavelane")") {
@@ -90,8 +186,12 @@ struct MixerView: View {
             } label: {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(.rect)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("Settings")
@@ -109,7 +209,7 @@ private struct NoticeRow: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.yellow)
             Text(text)
-                .font(.caption)
+                .font(.system(size: 11))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let action {
@@ -118,5 +218,6 @@ private struct NoticeRow: View {
                     .controlSize(.small)
             }
         }
+        .frame(minHeight: 22)
     }
 }

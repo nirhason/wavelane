@@ -65,11 +65,19 @@ import Testing
         #expect(Symbols.volume(level: 1, muted: false) == "speaker.wave.3.fill")
     }
 
-    @Test func hudBarFillsSegmentsInQuarterSteps() {
-        #expect(VolumeHUDView.fill(ofSegment: 0, level: 0) == 0)
-        #expect(VolumeHUDView.fill(ofSegment: 0, level: 1.0 / 64) == 0.25)
-        #expect(VolumeHUDView.fill(ofSegment: 7, level: 0.5) == 1)
-        #expect(VolumeHUDView.fill(ofSegment: 8, level: 0.5) == 0)
-        #expect(VolumeHUDView.fill(ofSegment: 15, level: 1) == 1)
+    /// The Clear design's display has one thin bar; a fine key press
+    /// (a sixty-fourth) still moves it.
+    @Test func hudBarFollowsTheLevel() {
+        #expect(VolumeHUDView.barFraction(level: 0, muted: false) == 0)
+        #expect(VolumeHUDView.barFraction(level: 1.0 / 64, muted: false) == 1.0 / 64)
+        #expect(VolumeHUDView.barFraction(level: 0.5, muted: false) == 0.5)
+        #expect(VolumeHUDView.barFraction(level: 1, muted: false) == 1)
+    }
+
+    @Test func hudBarIsEmptyWhenMutedAndStaysInRange() {
+        #expect(VolumeHUDView.barFraction(level: 0.8, muted: true) == 0)
+        #expect(VolumeHUDView.barFraction(level: 3, muted: false) == 1)
+        #expect(VolumeHUDView.barFraction(level: -1, muted: false) == 0)
+        #expect(VolumeHUDView.barFraction(level: .nan, muted: false) == 0)
     }
 }

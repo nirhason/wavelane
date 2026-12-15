@@ -10,6 +10,16 @@ final class StatusItemController {
     private var panel: MixerPanel?
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
+    private var iconLook: IconLook?
+    private let layout = PanelLayout()
+
+    private struct IconLook: Equatable {
+        var level: Float
+        var muted: Bool
+    }
+
+    /// Development aid: open with the hidden apps showing.
+    var showsHiddenApps = false
 
     /// The gear menu's "Permissions…" was chosen.
     var onShowPermissions: () -> Void = {}
@@ -39,32 +49,45 @@ final class StatusItemController {
     }
 
     private func updateIcon(_ snapshot: EngineSnapshot) {
-        let name = Symbols.volume(level: snapshot.output.level, muted: snapshot.output.muted)
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: "Output volume")
-        image?.isTemplate = true
-        statusItem.button?.image = image
+        // Sixteen steps, like the volume keys: no redraw for a hair's change.
+        let level = (snapshot.output.level * 16).rounded() / 16
+        let look = IconLook(level: level, muted: snapshot.output.muted)
+        guard look != iconLook else { return }
+        iconLook = look
+        statusItem.button?.image = MenuBarSymbol.image(level: level, muted: look.muted)
     }
 
     // MARK: Panel
 
     private func openPanel() {
+        // The panel must stay on the screen the icon is on, however many apps play.
+        let screen = statusItem.button?.window?.screen ?? NSScreen.main
+        layout.maxListHeight = PanelMetrics.maxListHeight(visibleScreenHeight: screen?.visibleFrame.height ?? 800)
         let panel = self.panel ?? makePanel()
         self.panel = panel
         place(panel, size: panel.fittingContentSize)
         panel.makeKeyAndOrderFront(nil)
         statusItem.button?.highlight(true)
         installDismissal()
+        // The engine listens to what apps are playing, for the meters, only
+        // while there is someone to look at them.
+        model.send(.setPanelOpen(true))
+        model.meters.start()
     }
 
     private func closePanel() {
         removeDismissal()
+        guard isPanelVisible else { return }
         panel?.orderOut(nil)
         statusItem.button?.highlight(false)
+        model.meters.stop()
+        model.send(.setPanelOpen(false))
     }
 
     private func makePanel() -> MixerPanel {
         MixerPanel(rootView: MixerView(
-            model: model,
+            model: model, layout: layout,
+            showHidden: showsHiddenApps,
             onHeightChange: { [weak self] height in self?.contentHeightChanged(height) },
             onShowPermissions: { [weak self] in
                 self?.closePanel()

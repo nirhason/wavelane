@@ -1,0 +1,188 @@
+import SwiftUI
+
+struct SliderInteraction: Equatable {
+    var dragging = false
+    var hovering = false
+    var focused = false
+}
+
+/// Everything a slider does except how it looks: dragging, arrow keys, focus
+/// and VoiceOver. The content closure draws it. `position` is 0…1.
+struct TrackSlider<Content: View>: View {
+    let label: String
+    let valueText: String
+    @Binding var position: Double
+    /// How far inside the ends the travel stops (a thumb's radius).
+    var inset: CGFloat = 0
+    var step = 0.02
+    /// True when a change begins, false when it is over (the mouse was let
+    /// go, or a key press has been applied).
+    var onEditingChanged: (Bool) -> Void = { _ in }
+    @ViewBuilder var content: (SliderInteraction, CGSize) -> Content
+
+    @State private var dragging = false
+    @State private var hovering = false
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        GeometryReader { geometry in
+            content(SliderInteraction(dragging: dragging, hovering: hovering && isEnabled, focused: focused), geometry.size)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .contentShape(.rect)
+                .gesture(drag(in: geometry.size), isEnabled: isEnabled)
+        }
+        .onHover { hovering = $0 }
+        .focusable(isEnabled)
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.leftArrow, .downArrow], phases: [.down, .repeat]) { _ in
+            nudge(-step)
+            return .handled
+        }
+        .onKeyPress(keys: [.rightArrow, .upArrow], phases: [.down, .repeat]) { _ in
+            nudge(step)
+            return .handled
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(valueText)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: nudge(step * 2.5)
+            case .decrement: nudge(-step * 2.5)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func nudge(_ amount: Double) {
+        guard isEnabled else { return }
+        onEditingChanged(true)
+        position = min(1, max(0, position + amount))
+        onEditingChanged(false)
+    }
+
+    private func drag(in size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { gesture in
+                let length = size.width - inset * 2
+                guard length > 0 else { return }
+                if !dragging {
+                    dragging = true
+                    onEditingChanged(true)
+                }
+                position = min(1, max(0, (gesture.location.x - inset) / length))
+            }
+            .onEnded { _ in
+                guard dragging else { return }
+                dragging = false
+                onEditingChanged(false)
+            }
+    }
+}
+
+/// Reads a moving level inside its own body, so only this small view redraws
+/// when the meters tick, not the row around it.
+struct MeterReader<Content: View>: View {
+    let meter: () -> MeterReading
+    @ViewBuilder var content: (MeterReading) -> Content
+
+    var body: some View { content(meter()) }
+}
+
+/// A thin track with a round white thumb. The meter is a hairline just under
+/// the track; the value appears above the thumb only while it is in use.
+struct ClearSlider: View {
+    let label: String
+    let valueText: String
+    @Binding var position: Double
+    /// Where boost begins along the track, for sliders that go past 100%.
+    var boostFrom: Double?
+    var muted = false
+    var meter: () -> MeterReading = { .silent }
+    var onEditingChanged: (Bool) -> Void = { _ in }
+
+    private let thumb: CGFloat = 16
+
+    var body: some View {
+        TrackSlider(
+            label: label, valueText: valueText, position: $position, inset: thumb / 2,
+            onEditingChanged: onEditingChanged
+        ) { interaction, size in
+            let travel = max(0, size.width - thumb)
+            let x = thumb / 2 + travel * position
+            let unityX = boostFrom.map { thumb / 2 + travel * $0 } ?? size.width
+            let accent = muted ? Color.secondary : Clear.accent
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.13))
+                    .frame(height: 4)
+                if boostFrom != nil {
+                    // The stretch of the track that is boost, and a tick at 100%.
+                    Capsule()
+                        .fill(Clear.boost.opacity(0.28))
+                        .frame(width: max(0, size.width - unityX), height: 4)
+                        .offset(x: unityX)
+                    Capsule()
+                        .fill(Color.primary.opacity(0.35))
+                        .frame(width: 1.5, height: 9)
+                        .offset(x: unityX - 0.75)
+                }
+                Capsule()
+                    .fill(accent)
+                    .frame(width: min(x, unityX), height: 4)
+                if x > unityX {
+                    Rectangle()
+                        .fill(muted ? Color.secondary : Clear.boost)
+                        .frame(width: x - unityX, height: 4)
+                        .offset(x: unityX)
+                }
+                MeterReader(meter: meter) { reading in
+                    Capsule()
+                        .fill(reading.limited ? Color.red : Color.primary.opacity(0.55))
+                        .frame(width: max(0, travel * reading.position), height: 2)
+                        .opacity(reading.position > 0.005 ? 1 : 0)
+                        .offset(x: thumb / 2, y: 6)
+                }
+                .accessibilityHidden(true)
+                Circle()
+                    .fill(.white)
+                    .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+                    .overlay(Circle().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5))
+                    .overlay(Circle().stroke(Clear.accent, lineWidth: interaction.focused ? 2.5 : 0).padding(-2.5))
+                    .frame(width: thumb, height: thumb)
+                    .scaleEffect(interaction.dragging ? 1.12 : 1)
+                    .offset(x: x - thumb / 2)
+            }
+            .overlay(alignment: .topLeading) {
+                if interaction.dragging || interaction.hovering {
+                    Text(valueText)
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+                        .fixedSize()
+                        .alignmentGuide(.leading) { $0.width / 2 - x }
+                        .offset(y: -17)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .frame(height: 20)
+    }
+}
+
+/// A slider shows the hand's own value from the moment it is touched until
+/// the engine's answer has come back, so it never jumps to an older one.
+struct HeldValue<Value: Equatable> {
+    private(set) var value: Value?
+    private(set) var editing = false
+
+    mutating func begin() { editing = true }
+    mutating func set(_ new: Value) { value = new }
+    mutating func end() { editing = false }
+    /// The engine reported a new value.
+    mutating func engineChanged() { if !editing { value = nil } }
+}
