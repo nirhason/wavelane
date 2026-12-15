@@ -166,9 +166,9 @@ reason are recorded here.
 | File | Decision |
 |---|---|
 | `Policy/VolumeTaper.swift` | Slider curve and where true mute begins. **Decided 2026-12-10 (handed back by the owner): dB-linear over 40 dB.** Each of the 16 key presses is 2.5 dB, halfway is −20 dB, and below the lowest press the curve runs straight to silence. |
-| `Policy/BoostMapping.swift` | 100–400% mapping: loudness versus limiter pumping |
+| `Policy/BoostMapping.swift` | 100–400% mapping: loudness versus limiter pumping. **Decided 2026-12-16 (handed back by the owner): equal loudness steps, +4 dB per 100%, ×4 at 400%.** 250% is twice the signal, which quiet material takes without the limiter acting; only the last stretch pushes loud material into it. The limiter turns all channels down together at once, holds 10 ms, lets go over 150 ms, ceiling 0.98. |
 | `Policy/DevicePriorityPolicy.swift` | Behaviour when a device connects |
-| `Policy/ExclusionPolicy.swift` | Whether conferencing apps are exempt from software device volume |
+| `Policy/ExclusionPolicy.swift` | Whether conferencing apps are exempt from software device volume. **Decided 2026-12-16 (handed back by the owner): no.** Call apps and music-making apps get no strip of their own unless the user lifts that for one app, but on an output with software volume, turning the output down turns them down too. |
 | `Policy/WatchdogPolicy.swift` | Recovery speed versus glitches during real silence. **Decided 2026-12-10 (handed back by the owner):** stall over 1 s → rebuild, quarantine after three rebuilds in a minute; silence over 5 s (not the 2 s of rule 5) → one rebuild, then none for a minute, never a quarantine. 5 s keeps the gap between two songs from triggering a rebuild right where the next one starts. |
 
 ## Milestones
