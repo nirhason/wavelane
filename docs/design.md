@@ -272,6 +272,15 @@ complete with HUD, icon and symbol. To keep that door open, the real panel's
 views hold no logic of their own: they read one model and send commands, so a
 second look is a second set of views over the same model.
 
+**Looks to add after 1.0.** On 2026-12-15, after trying the gallery, the owner
+said they like three of the designs very much: Clear, Console, and the mix of
+Lanes on one sheet ("3+1"). Decided the same day: 1.0 ships Clear alone, and
+the other two are added as a choice of look in Settings once every 1.0
+feature works. The mix comes first, since it keeps Clear's list and changes
+only how a row is drawn; Console second, since its vertical strips are a
+different layout. Each look added then has to cover every state the panel has
+by that time. Dials is kept in the gallery but is not planned.
+
 **The routing window.** Designed on 2026-12-11 in the same gallery
 (`DesignGallery/Routing/`), in the Clear design, and opened from a
 "Routing…" button in the panel's footer. It is where virtual devices are
