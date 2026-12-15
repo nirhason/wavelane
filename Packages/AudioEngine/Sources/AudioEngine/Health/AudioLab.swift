@@ -42,6 +42,8 @@ public enum AudioLab {
             case "strip": try await strip(context, &report)
             case "boost": try await boost(context, &report)
             case "handover": try await handover(context, &report)
+            case "engine": try await engine(context, &report)
+            case "probe": try await probe(context, &report)
             case "inputs-look": try inputs(context, &report, .look)
             case "inputs-run": try inputs(context, &report, .run)
             case "inputs-excluded": try inputs(context, &report, .excludedInDescription)
@@ -283,6 +285,104 @@ public enum AudioLab {
         func mark(_ name: String) { lock.withLock { notes.append("\(ours.count): \(name)") } }
         func note(_ text: String) { lock.withLock { notes.append(text) } }
         func stop() { task?.cancel() }
+    }
+
+    // MARK: The whole chain, through the real engine
+
+    /// A real engine with settings of its own (a temporary folder, so the
+    /// user's are not touched) is told what the panel would tell it, about
+    /// whichever app the tone belongs to.
+    private static func engine(_ c: Context, _ report: inout LabReport) async throws {
+        let ours = try c.probe(excluding: [c.tone], "ours")
+        defer { ours.stop() }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wavelane-lab-\(UUID().uuidString)")
+        let engine = Engine(
+            hal: SystemHAL(), sessions: SystemSessionBuilder(), store: ConfigStore(directory: folder),
+            permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) }
+        )
+        await engine.start()
+        let groups = ProcessGrouper.groups(try SystemHAL().snapshot().processes, ownPID: getpid())
+        guard let group = groups.first(where: { $0.pids.contains(c.tonePID) }) else {
+            report.error = "the tone's process is in no group"
+            return
+        }
+        let id = group.bundleID
+        report.notes.append("the tone belongs to \(group.name) [\(id)], an app: \(group.isApp), processes: \(group.pids.count)")
+
+        func row() async -> AppState? { await engine.currentSnapshot().apps.first { $0.id == id } }
+        func settle(_ seconds: Double) async {
+            await pause(seconds)
+            _ = engine.meters.read()
+            _ = peak(ours)
+            await pause(0.8)
+        }
+        func record(_ name: String) async {
+            let levels = engine.meters.read()
+            report.numbers["\(name).rendered"] = peak(ours)
+            report.numbers["\(name).meter"] = levels[id].map { Double($0.peak) } ?? -1
+            report.numbers["\(name).limiter"] = levels[id].map { Double($0.limiterReduction) } ?? -1
+            if let row = await row() {
+                report.notes.append("\(name): volume \(row.volume), muted \(row.muted), status \(row.status), playing \(row.isPlaying), controllable \(row.isControllable), left alone \(row.exclusion.map { "\($0)" } ?? "no")")
+            } else {
+                report.notes.append("\(name): no row")
+            }
+        }
+
+        await engine.apply(.setPanelOpen(true))
+        await settle(3)
+        report.notes.append("permission: \(await engine.currentSnapshot().capturePermission), rows: \(await engine.currentSnapshot().apps.map(\.name))")
+        await record("untouched")
+
+        await engine.apply(.setAppVolume(id, 0.5))
+        await settle(1.2)
+        report.numbers["expectedAt50"] = Double(BoostMapping.gain(forVolume: 0.5)) * (report.numbers["untouched.meter"] ?? 0)
+        await record("at50")
+
+        await engine.apply(.setAppVolume(id, 4))
+        await settle(1.2)
+        await record("at400")
+
+        await engine.apply(.setAppMuted(id, true))
+        await settle(1.2)
+        await record("muted")
+
+        await engine.apply(.setAppVolume(id, 1))
+        await settle(1.5)
+        await record("backAt100")
+
+        await engine.apply(.setAppExcluded(id, true))
+        await settle(1.2)
+        await record("leftAlone")
+        await engine.apply(.setAppExcluded(id, false))
+
+        await engine.apply(.setAppVolume(id, 0.25))
+        await engine.apply(.setPanelOpen(false))
+        await settle(1.2)
+        await record("panelClosedAt25")
+        report.numbers["expectedAt25"] = Double(BoostMapping.gain(forVolume: 0.25)) * (report.numbers["untouched.meter"] ?? 0)
+
+        // What the settings file holds, then stop everything.
+        if let saved = try? String(contentsOf: folder.appendingPathComponent("config.json"), encoding: .utf8) {
+            report.notes.append("saved: " + saved.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " "))
+        }
+        await engine.apply(.systemWillSleep)
+        await pause(0.5)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Listens only: what reaches the output besides the tone (whatever the
+    /// app that is running on this Mac re-renders), and the tone itself.
+    private static func probe(_ c: Context, _ report: inout LabReport) async throws {
+        let ours = try c.probe(excluding: [c.tone, c.own], "others")
+        defer { ours.stop() }
+        let all = try c.probe(excluding: [c.own], "all")
+        defer { all.stop() }
+        await pause(1.5)
+        _ = peak(ours)
+        _ = peak(all)
+        await pause(2)
+        report.numbers["everythingButTheTone"] = peak(ours)
+        report.numbers["everything"] = peak(all)
     }
 
     // MARK: An output that has inputs of its own (spike 14)
