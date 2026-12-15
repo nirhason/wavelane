@@ -77,7 +77,7 @@ docs/verification/m2.md              (Task 12)
 - `sc_strip_stats` gains `float limiter_reduction` (deepest reduction since the previous read, 1 = none).
 - `typedef struct sc_strip_meter { float peak; float limiter_reduction; } sc_strip_meter;` and `void sc_strip_read_meter(sc_strip *, sc_strip_meter *out);` — a second, independent set of peaks (output peak; reset on read) for the 30 Hz meter reader, so that it does not steal the watchdog's.
 - `sc_strip_ioproc` with no output buffer still counts the callback and meters the input (a meter-only session); `peak` is then the input peak.
-- Limiter: acts only while the ramped gain is above 1 or its envelope is below 1. Per frame, the peak of all channels after gain; needed = ceiling / peak when above the ceiling; the envelope drops to it at once, holds 5 ms, then recovers with a 150 ms time constant. One envelope for all channels.
+- Limiter: acts only while the ramped gain is above 1 or its envelope is below 1. Per frame, the peak of all channels after gain; needed = ceiling / peak when above the ceiling; the envelope drops to it at once, holds 10 ms (spans the peaks of a 50 Hz tone), then recovers with a 150 ms time constant. One envelope for all channels.
 
 - [ ] Tests first, all in `LimiterTests`:
   - `aQuietSignalIsBoostedExactly`: gain 4, input 0.1 → settled output 0.4 ± 1e-6, `limiter_reduction == 1`.

@@ -41,10 +41,17 @@ void sc_gain_ramp_process(sc_gain_ramp *ramp, float *interleaved,
                           uint32_t frames, uint32_t channels) SC_REALTIME;
 
 // ---------------------------------------------------------------------------
-// Strip: one stream of audio with a gain, a NaN guard and meters. It is the
-// whole realtime path of a session: tap in, device out.
+// Strip: one stream of audio with a gain, a limiter for gains above 1, a NaN
+// guard and meters. It is the whole realtime path of a session: tap in,
+// device out.
 
 typedef struct sc_strip sc_strip;
+
+/// The largest gain a strip takes: 400%.
+#define SC_STRIP_MAX_GAIN 4.0f
+
+/// With a gain above 1 no sample leaves the strip louder than this.
+#define SC_LIMITER_CEILING 0.98f
 
 typedef struct sc_strip_stats {
     uint64_t callbacks;      // IO cycles processed; the watchdog's heartbeat
@@ -52,7 +59,16 @@ typedef struct sc_strip_stats {
     float input_peak;        // peak since the previous read, then reset
     float output_peak;
     uint32_t nan_guard_hits; // samples replaced because they were NaN or Inf
+    float limiter_reduction; // lowest limiter gain since the previous read; 1 = it never acted
 } sc_strip_stats;
+
+/// What a level meter draws. Kept apart from the stats so that the meter's
+/// reader and the watchdog never take each other's peaks.
+typedef struct sc_strip_meter {
+    float peak;              // output peak since the previous read (input peak
+                             // for a strip that renders nothing), then reset
+    float limiter_reduction; // lowest limiter gain since the previous read
+} sc_strip_meter;
 
 /// Not realtime. A new strip has gain 1.0.
 sc_strip *_Nullable sc_strip_create(double sample_rate);
@@ -61,7 +77,8 @@ sc_strip *_Nullable sc_strip_create(double sample_rate);
 /// and destroyed.
 void sc_strip_destroy(sc_strip *strip);
 
-/// Any thread. Takes effect on the next IO cycle, with a 10 ms ramp.
+/// Any thread. Takes effect on the next IO cycle, with a 10 ms ramp. The gain
+/// is held to 0...SC_STRIP_MAX_GAIN; a value that is not a number means 0.
 void sc_strip_set_gain(sc_strip *strip, float gain);
 
 /// Not realtime. Call only while no IOProc is running on this strip. Sets the
@@ -71,6 +88,9 @@ void sc_strip_reset_gain(sc_strip *strip, float gain);
 
 /// Any non-realtime thread; lock-free. Peaks reset on read.
 void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out);
+
+/// Any non-realtime thread; lock-free. Resets what it read.
+void sc_strip_read_meter(sc_strip *strip, sc_strip_meter *out);
 
 /// Realtime-safe. Interleaved buffers. Output channel c takes input channel
 /// c % in_channels; a NULL input or zero input channels writes silence.
@@ -82,6 +102,7 @@ void sc_strip_process(sc_strip *strip, const float *_Nullable in,
 /// Realtime-safe. An AudioDeviceIOProc: pass it to AudioDeviceCreateIOProcID
 /// with the sc_strip* as client data. Renders input buffer 0 into output
 /// buffer 0 (both interleaved Float32) and silences any other output buffer.
+/// On a device with no output it only counts and meters the input.
 OSStatus sc_strip_ioproc(AudioObjectID device, const AudioTimeStamp *now,
                          const AudioBufferList *input,
                          const AudioTimeStamp *input_time,

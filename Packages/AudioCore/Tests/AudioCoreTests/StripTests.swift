@@ -128,6 +128,42 @@ import Testing
         #expect(extraSamples.allSatisfy { $0 == 0 })
     }
 
+    /// A meter-only session has a tap to read and nothing to render to.
+    @Test func anIOProcWithoutOutputStillMetersItsInput() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+
+        var inSamples: [Float] = [0.1, -0.6, 0.2, -0.2]
+        let byteSize = UInt32(4 * MemoryLayout<Float>.size)
+        inSamples.withUnsafeMutableBytes { inBytes in
+            let input = AudioBufferList.allocate(maximumBuffers: 1)
+            let output = AudioBufferList.allocate(maximumBuffers: 1)
+            defer { free(input.unsafeMutablePointer); free(output.unsafeMutablePointer) }
+            input[0] = AudioBuffer(mNumberChannels: 2, mDataByteSize: byteSize, mData: inBytes.baseAddress)
+            output.unsafeMutablePointer.pointee.mNumberBuffers = 0
+            var time = AudioTimeStamp()
+            let status = sc_strip_ioproc(
+                0, &time, input.unsafePointer, &time, output.unsafeMutablePointer, &time,
+                UnsafeMutableRawPointer(strip)
+            )
+            #expect(status == 0)
+        }
+
+        var meter = sc_strip_meter()
+        sc_strip_read_meter(strip, &meter)
+        #expect(meter.peak == 0.6)
+
+        var stats = sc_strip_stats()
+        sc_strip_read_stats(strip, &stats)
+        #expect(stats.callbacks == 1)
+        #expect(stats.frames == 2)
+        #expect(stats.input_peak == 0.6)
+    }
+
+    @Test func abiVersionIsThree() {
+        #expect(sc_core_abi_version() == 3)
+    }
+
     /// A broken driver can report any sample rate; the ramp length is
     /// computed from it, so an unusable one must not get as far as a strip.
     @Test func createRejectsUnusableSampleRates() {

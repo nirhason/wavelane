@@ -1,17 +1,26 @@
 #include "AudioCore/sc_core.h"
 
 #include <atomic>
+#include <cmath>
 #include <new>
 
-// Everything the IO thread touches is either owned by it (ramp) or an atomic.
+// Everything the IO thread touches is either owned by it (ramp, limiter) or
+// an atomic.
 struct sc_strip {
     double sample_rate;
     sc_gain_ramp ramp;                       // IO thread only
+    float limiter_gain = 1.0f;               // IO thread only; 1 = not limiting
+    uint32_t limiter_hold = 0;               // IO thread only; frames left before release
+    uint32_t limiter_hold_frames = 0;        // set once at creation
+    float limiter_release = 0.0f;            // set once at creation; per-frame factor
     std::atomic<float> target_gain{1.0f};    // control → IO
     std::atomic<uint64_t> callbacks{0};      // IO → control
     std::atomic<uint64_t> frames{0};
     std::atomic<float> input_peak{0.0f};
     std::atomic<float> output_peak{0.0f};
+    std::atomic<float> limiter_low{1.0f};
+    std::atomic<float> meter_peak{0.0f};
+    std::atomic<float> meter_limiter_low{1.0f};
     std::atomic<uint32_t> nan_guard_hits{0};
 };
 
@@ -19,15 +28,73 @@ namespace {
 
 constexpr double kRampSeconds = 0.010;
 
+// The limiter turns down at once, so nothing ever passes the ceiling. It then
+// holds for 10 ms, long enough to span the gap between two peaks of any tone
+// down to 50 Hz, so a steady tone gets one steady gain and is not reshaped
+// wave by wave. After that it lets go slowly enough not to be heard working.
+constexpr double kLimiterHoldSeconds = 0.010;
+constexpr double kLimiterReleaseSeconds = 0.150;
+// Close enough to "not limiting" to stop: lands the gain on exactly 1.
+constexpr float kLimiterDone = 0.9999f;
+
 inline float Magnitude(float x) SC_REALTIME { return x < 0.0f ? -x : x; }
 
 // True for NaN and ±Inf without calling into libm.
 inline bool IsNotFinite(float x) SC_REALTIME { return !(x - x == 0.0f); }
 
+inline float ClampGain(float gain) {
+    if (!(gain > 0.0f)) {
+        return 0.0f; // negative, zero and NaN
+    }
+    return gain > SC_STRIP_MAX_GAIN ? SC_STRIP_MAX_GAIN : gain;
+}
+
 inline void RaisePeak(std::atomic<float> &peak, float value) SC_REALTIME {
     if (value > peak.load(std::memory_order_relaxed)) {
         peak.store(value, std::memory_order_relaxed);
     }
+}
+
+inline void LowerFloor(std::atomic<float> &floor, float value) SC_REALTIME {
+    if (value < floor.load(std::memory_order_relaxed)) {
+        floor.store(value, std::memory_order_relaxed);
+    }
+}
+
+// The sample an output channel takes from this input frame, with NaN and Inf
+// replaced by silence.
+inline float InputSample(const float *in, uint32_t in_channels, uint32_t frame,
+                         uint32_t channel, uint32_t &guard_hits) SC_REALTIME {
+    const float sample = in[frame * in_channels + (channel % in_channels)];
+    if (IsNotFinite(sample)) {
+        ++guard_hits;
+        return 0.0f;
+    }
+    return sample;
+}
+
+// Counts and meters a cycle that has nothing to render to.
+void MeterInput(sc_strip *strip, const float *in, uint32_t in_channels,
+                uint32_t frames) SC_REALTIME {
+    float peak = 0.0f;
+    uint32_t guard_hits = 0;
+    if (in != nullptr && in_channels > 0) {
+        for (uint32_t frame = 0; frame < frames; ++frame) {
+            for (uint32_t channel = 0; channel < in_channels; ++channel) {
+                const float magnitude = Magnitude(InputSample(in, in_channels, frame, channel, guard_hits));
+                if (magnitude > peak) {
+                    peak = magnitude;
+                }
+            }
+        }
+    }
+    RaisePeak(strip->input_peak, peak);
+    RaisePeak(strip->meter_peak, peak);
+    if (guard_hits > 0) {
+        strip->nan_guard_hits.fetch_add(guard_hits, std::memory_order_relaxed);
+    }
+    strip->frames.fetch_add(frames, std::memory_order_relaxed);
+    strip->callbacks.fetch_add(1, std::memory_order_relaxed);
 }
 
 } // namespace
@@ -43,6 +110,8 @@ sc_strip *sc_strip_create(double sample_rate) {
         return nullptr;
     }
     strip->sample_rate = sample_rate;
+    strip->limiter_hold_frames = static_cast<uint32_t>(sample_rate * kLimiterHoldSeconds);
+    strip->limiter_release = static_cast<float>(std::exp(-1.0 / (sample_rate * kLimiterReleaseSeconds)));
     sc_gain_ramp_init(&strip->ramp, 1.0f);
     return strip;
 }
@@ -50,12 +119,15 @@ sc_strip *sc_strip_create(double sample_rate) {
 void sc_strip_destroy(sc_strip *strip) { delete strip; }
 
 void sc_strip_set_gain(sc_strip *strip, float gain) {
-    strip->target_gain.store(gain, std::memory_order_relaxed);
+    strip->target_gain.store(ClampGain(gain), std::memory_order_relaxed);
 }
 
 void sc_strip_reset_gain(sc_strip *strip, float gain) {
-    sc_gain_ramp_init(&strip->ramp, gain);
-    strip->target_gain.store(gain, std::memory_order_relaxed);
+    const float clamped = ClampGain(gain);
+    sc_gain_ramp_init(&strip->ramp, clamped);
+    strip->limiter_gain = 1.0f;
+    strip->limiter_hold = 0;
+    strip->target_gain.store(clamped, std::memory_order_relaxed);
 }
 
 void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out) {
@@ -64,6 +136,12 @@ void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out) {
     out->input_peak = strip->input_peak.exchange(0.0f, std::memory_order_relaxed);
     out->output_peak = strip->output_peak.exchange(0.0f, std::memory_order_relaxed);
     out->nan_guard_hits = strip->nan_guard_hits.load(std::memory_order_relaxed);
+    out->limiter_reduction = strip->limiter_low.exchange(1.0f, std::memory_order_relaxed);
+}
+
+void sc_strip_read_meter(sc_strip *strip, sc_strip_meter *out) {
+    out->peak = strip->meter_peak.exchange(0.0f, std::memory_order_relaxed);
+    out->limiter_reduction = strip->meter_limiter_low.exchange(1.0f, std::memory_order_relaxed);
 }
 
 void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
@@ -78,6 +156,7 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
     const bool has_input = in != nullptr && in_channels > 0;
     float input_peak = 0.0f;
     float output_peak = 0.0f;
+    float limiter_low = 1.0f;
     uint32_t guard_hits = 0;
 
     for (uint32_t frame = 0; frame < frames; ++frame) {
@@ -88,16 +167,50 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
                 ramp.current = ramp.target;
             }
         }
-        const float gain = ramp.current;
+        float gain = ramp.current;
+
+        // At or below unity, with the limiter at rest, this whole block is
+        // skipped and the strip is the plain gain it always was.
+        if (gain > 1.0f || strip->limiter_gain < 1.0f) {
+            float frame_peak = 0.0f;
+            if (has_input && gain > 1.0f) {
+                uint32_t ignored = 0;
+                for (uint32_t channel = 0; channel < out_channels; ++channel) {
+                    const float magnitude =
+                        Magnitude(InputSample(in, in_channels, frame, channel, ignored)) * gain;
+                    if (magnitude > frame_peak) {
+                        frame_peak = magnitude;
+                    }
+                }
+            }
+            const float needed = frame_peak > SC_LIMITER_CEILING ? SC_LIMITER_CEILING / frame_peak : 1.0f;
+            if (needed <= strip->limiter_gain) {
+                // One gain for every channel, so the stereo picture stays put.
+                if (needed < strip->limiter_gain) {
+                    strip->limiter_gain = needed;
+                }
+                if (needed < 1.0f) {
+                    strip->limiter_hold = strip->limiter_hold_frames;
+                }
+            } else if (strip->limiter_hold > 0) {
+                --strip->limiter_hold;
+            } else {
+                float released = 1.0f - (1.0f - strip->limiter_gain) * strip->limiter_release;
+                if (released > kLimiterDone) {
+                    released = 1.0f;
+                }
+                strip->limiter_gain = released < needed ? released : needed;
+            }
+            if (strip->limiter_gain < limiter_low) {
+                limiter_low = strip->limiter_gain;
+            }
+            gain *= strip->limiter_gain;
+        }
 
         for (uint32_t channel = 0; channel < out_channels; ++channel) {
             float sample = 0.0f;
             if (has_input) {
-                sample = in[frame * in_channels + (channel % in_channels)];
-                if (IsNotFinite(sample)) {
-                    sample = 0.0f;
-                    ++guard_hits;
-                }
+                sample = InputSample(in, in_channels, frame, channel, guard_hits);
                 const float magnitude = Magnitude(sample);
                 if (magnitude > input_peak) {
                     input_peak = magnitude;
@@ -114,6 +227,11 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
 
     RaisePeak(strip->input_peak, input_peak);
     RaisePeak(strip->output_peak, output_peak);
+    RaisePeak(strip->meter_peak, output_peak);
+    if (limiter_low < 1.0f) {
+        LowerFloor(strip->limiter_low, limiter_low);
+        LowerFloor(strip->meter_limiter_low, limiter_low);
+    }
     if (guard_hits > 0) {
         strip->nan_guard_hits.fetch_add(guard_hits, std::memory_order_relaxed);
     }
@@ -126,7 +244,7 @@ OSStatus sc_strip_ioproc(AudioObjectID, const AudioTimeStamp *,
                          AudioBufferList *output, const AudioTimeStamp *,
                          void *client) SC_REALTIME {
     auto *strip = static_cast<sc_strip *>(client);
-    if (output == nullptr || output->mNumberBuffers == 0) {
+    if (strip == nullptr) {
         return 0;
     }
 
@@ -140,6 +258,12 @@ OSStatus sc_strip_ioproc(AudioObjectID, const AudioTimeStamp *,
             in_channels = buffer.mNumberChannels;
             in_frames = buffer.mDataByteSize / (sizeof(float) * in_channels);
         }
+    }
+
+    // A meter-only session: a tap to read and no device to render to.
+    if (output == nullptr || output->mNumberBuffers == 0) {
+        MeterInput(strip, in, in_channels, in_frames);
+        return 0;
     }
 
     AudioBuffer &main_out = output->mBuffers[0];

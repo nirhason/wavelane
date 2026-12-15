@@ -28,7 +28,7 @@ import Testing
     private var savedConfig: Config { ConfigStore(directory: directory).load() }
 
     @Test func reportsTheLinkedCoreABI() async {
-        #expect(await makeEngine(FakeHAL()).coreABIVersion == 2)
+        #expect(await makeEngine(FakeHAL()).coreABIVersion == 3)
     }
 
     @Test func firstSnapshotReflectsTheHAL() async {
