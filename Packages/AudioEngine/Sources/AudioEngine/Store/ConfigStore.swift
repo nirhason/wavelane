@@ -10,19 +10,23 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// The user's own answer to "leave this app alone"; nil follows the
     /// default for its kind of app (`ExclusionPolicy`).
     public var excluded: Bool?
+    /// The app's name when it was last seen, to show while it is not running.
+    public var name: String
 
     public init(
-        volume: Float = 1, muted: Bool = false, pinned: Bool = false, hidden: Bool = false, excluded: Bool? = nil
+        volume: Float = 1, muted: Bool = false, pinned: Bool = false, hidden: Bool = false,
+        excluded: Bool? = nil, name: String = ""
     ) {
         self.volume = volume
         self.muted = muted
         self.pinned = pinned
         self.hidden = hidden
         self.excluded = excluded
+        self.name = name
     }
 
     private enum CodingKeys: String, CodingKey {
-        case volume, muted, pinned, hidden, excluded
+        case volume, muted, pinned, hidden, excluded, name
     }
 
     public init(from decoder: Decoder) throws {
@@ -32,10 +36,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
         pinned = try container.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         hidden = try container.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         excluded = try container.decodeIfPresent(Bool.self, forKey: .excluded)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
     }
 
     /// True when these settings say nothing an app would not have anyway.
-    public var isDefault: Bool { self == AppSettings() }
+    /// The remembered name alone is not a setting.
+    public var isDefault: Bool {
+        volume == 1 && !muted && !pinned && !hidden && excluded == nil
+    }
 
     /// Whether the strip changes what the app sounds like.
     public var changesSound: Bool { muted || volume != 1 }

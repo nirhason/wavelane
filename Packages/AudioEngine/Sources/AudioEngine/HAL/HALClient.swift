@@ -3,6 +3,8 @@
 public enum HALEvent: Sendable, Equatable {
     /// Devices, defaults, liveness, sample rate or stream layout changed.
     case topologyChanged
+    /// A process opened or closed audio, or started or stopped playing.
+    case processesChanged
     /// A volume or mute value changed.
     case levelsChanged
     /// coreaudiod restarted: every object ID held before this is invalid.

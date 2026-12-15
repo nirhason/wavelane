@@ -33,10 +33,13 @@ public struct EngineSnapshot: Sendable, Equatable {
     public var capturePermission: CapturePermission
     public var softwareVolumeStatus: SessionStatus
     public var superVolumeKeysEnabled: Bool
+    /// The apps that have a row, by name.
+    public var apps: [AppState]
 
     public init(
         devices: [DeviceInfo], output: EndpointState, input: EndpointState, systemOutputUID: DeviceUID?,
-        capturePermission: CapturePermission, softwareVolumeStatus: SessionStatus, superVolumeKeysEnabled: Bool
+        capturePermission: CapturePermission, softwareVolumeStatus: SessionStatus, superVolumeKeysEnabled: Bool,
+        apps: [AppState] = []
     ) {
         self.devices = devices
         self.output = output
@@ -45,6 +48,7 @@ public struct EngineSnapshot: Sendable, Equatable {
         self.capturePermission = capturePermission
         self.softwareVolumeStatus = softwareVolumeStatus
         self.superVolumeKeysEnabled = superVolumeKeysEnabled
+        self.apps = apps
     }
 }
 
@@ -60,6 +64,17 @@ public enum EngineCommand: Sendable, Equatable {
     case requestCapturePermission
     /// Try again after software volume was quarantined.
     case retrySoftwareVolume
+    /// An app's volume, 0...4 where 1 is 100%. Apps are named by bundle identifier.
+    case setAppVolume(String, Float)
+    case setAppMuted(String, Bool)
+    case setAppPinned(String, Bool)
+    case setAppHidden(String, Bool)
+    /// Leave the app alone (never tap it), or stop leaving it alone.
+    case setAppExcluded(String, Bool)
+    /// Try again after an app's strip was quarantined.
+    case retryApp(String)
+    /// The mixer panel opened or closed. Level meters run only while it is open.
+    case setPanelOpen(Bool)
     case systemWillSleep
     case systemDidWake
 }
@@ -83,10 +98,19 @@ public actor Engine {
     private let watchdogInterval: Duration?
     private let permissionProbe: @Sendable (_ keepOwnOutputAudible: Bool) async -> CapturePermission?
     private let now: @Sendable () -> ContinuousClock.Instant
+    private let ownPID: Int32
     private let broadcaster = SnapshotBroadcaster()
+
+    /// The level meters of the running sessions, read straight from them.
+    public nonisolated let meters = MeterBoard()
 
     private var config = Config()
     private var halState = HALSnapshot()
+    /// The apps that have audio open, from the latest look at the system.
+    private var groups: [AppGroup] = []
+    /// Apps that have played since they opened audio: they keep their row.
+    private var seenPlaying: Set<String> = []
+    private var panelOpen = false
     private var permission: CapturePermission = .notRequested
     /// The probe in flight, if any. It runs outside `exclusive`: the system's
     /// prompt can stay on screen for as long as the user likes, and the
@@ -119,9 +143,11 @@ public actor Engine {
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         debounce: Duration = .milliseconds(200),
         watchdogInterval: Duration? = .milliseconds(500),
-        permissionProbe: @escaping @Sendable (_ keepOwnOutputAudible: Bool) async -> CapturePermission? = { _ in nil }
+        permissionProbe: @escaping @Sendable (_ keepOwnOutputAudible: Bool) async -> CapturePermission? = { _ in nil },
+        ownPID: Int32 = getpid()
     ) {
         self.hal = hal
+        self.ownPID = ownPID
         builder = sessions
         self.store = store
         self.debounce = debounce
@@ -132,7 +158,7 @@ public actor Engine {
         self.reconciler = reconciler
         watchdog = Watchdog(
             reconciler: reconciler,
-            facts: { PlaybackFacts(processes: (try? hal.snapshot().processes) ?? [], ownPID: getpid()) },
+            facts: { PlaybackFacts(processes: (try? hal.snapshot().processes) ?? [], ownPID: ownPID) },
             now: now
         )
     }
@@ -265,7 +291,9 @@ public actor Engine {
                 let output = self.halState.defaultOutput.map { Log.tag($0) } ?? "none"
                 Log.engine.notice("devices changed: \(self.halState.devices.count) devices, system output \(output, privacy: .public)")
             }
-            if restarted || events.contains(.topologyChanged) { await self.replan() }
+            if restarted || events.contains(.topologyChanged) || events.contains(.processesChanged) {
+                await self.replan()
+            }
             await self.publish()
         }
     }
@@ -301,11 +329,30 @@ public actor Engine {
             // beside it would only disturb what it plays.
             if await reconciler.running.isEmpty { startProbe(recheck: false) }
         case .retrySoftwareVolume:
-            for spec in plan {
-                if case .quarantined = await reconciler.status(of: spec.identity) {
-                    await reconciler.rebuild(identity: spec.identity)
-                }
+            await retry { $0.kind == .deviceVolume }
+        case let .setAppVolume(id, volume):
+            guard volume.isFinite else { break }
+            let clamped = min(BoostMapping.maximum, max(0, volume))
+            await updateApp(id) {
+                $0.volume = clamped
+                if clamped > 0 { $0.muted = false }     // moving the slider un-mutes, as for the output
             }
+        case let .setAppMuted(id, muted):
+            await updateApp(id) { $0.muted = muted }
+        case let .setAppPinned(id, pinned):
+            await updateApp(id) { $0.pinned = pinned }
+        case let .setAppHidden(id, hidden):
+            await updateApp(id) { $0.hidden = hidden }
+        case let .setAppExcluded(id, excluded):
+            // Only an answer that differs from the default is the user's own.
+            let byDefault = ExclusionPolicy.defaultReason(forBundleID: id) != nil
+            await updateApp(id) { $0.excluded = excluded == byDefault ? nil : excluded }
+        case let .retryApp(id):
+            await retry { $0.kind == .app && $0.appID == id }
+        case let .setPanelOpen(open):
+            guard open != panelOpen else { break }
+            panelOpen = open
+            await replan()
         case .systemWillSleep:
             Log.engine.notice("sleep: stopping sessions")
             asleep = true
@@ -347,6 +394,29 @@ public actor Engine {
             var entry = config.softwareVolume[device.uid] ?? .init(level: 1, muted: false)
             entry.muted = muted
             await store(entry, for: device.uid)
+        }
+    }
+
+    /// Changes one app's settings, saves them and brings the sessions in line.
+    private func updateApp(_ id: String, _ change: (inout AppSettings) -> Void) async {
+        guard !id.isEmpty else { return }
+        let before = config.apps[id] ?? AppSettings()
+        var settings = before
+        change(&settings)
+        if let group = groups.first(where: { $0.bundleID == id }) { settings.name = group.name }
+        // Settings that say nothing are not kept; the remembered name alone is not a setting.
+        let stored = settings.isDefault ? nil : settings
+        guard stored != config.apps[id] else { return }
+        config.apps[id] = stored
+        try? store.save(config)
+        await replan()
+    }
+
+    private func retry(_ matches: (SessionSpec) -> Bool) async {
+        for spec in plan where matches(spec) {
+            if case .quarantined = await reconciler.status(of: spec.identity) {
+                await reconciler.rebuild(identity: spec.identity)
+            }
         }
     }
 
@@ -409,17 +479,24 @@ public actor Engine {
     // MARK: Plan
 
     private func refreshHAL() {
-        if let fresh = try? hal.snapshot() { halState = fresh }
+        guard let fresh = try? hal.snapshot() else { return }
+        halState = fresh
+        groups = ProcessGrouper.groups(fresh.processes, ownPID: ownPID)
+        // An app that lets go of audio altogether starts afresh next time.
+        let present = Set(groups.map(\.bundleID))
+        seenPlaying = seenPlaying.intersection(present).union(groups.filter(\.isPlaying).map(\.bundleID))
     }
 
     private func replan() async {
         guard !asleep else { return }
-        let wanted = GraphPlanner.wants(config: config, snapshot: halState)
+        let wanted = GraphPlanner.wants(config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID)
         needsPermission = !wanted.isEmpty && permission != .granted
         // The answer has to be known before a session that mutes other apps
         // is started; the probe finds it out and comes back here.
         if needsPermission, permission == .notRequested, probeIsDue { startProbe(recheck: false) }
-        plan = GraphPlanner.plan(config: config, snapshot: halState, permission: permission)
+        plan = GraphPlanner.plan(
+            config: config, snapshot: halState, permission: permission, panelOpen: panelOpen, ownPID: ownPID
+        )
         let failures = await reconciler.reconcile(plan)
         if failures.contains(where: { $0.error as? SessionError == .permissionDenied }) {
             permission = .denied
@@ -462,15 +539,28 @@ public actor Engine {
 
     private func makeSnapshot() async -> EngineSnapshot {
         var status = SessionStatus.inactive
-        if let spec = plan.first { status = await reconciler.status(of: spec.identity) }
+        var appStatuses: [String: SessionStatus] = [:]
+        for spec in plan {
+            switch spec.kind {
+            case .deviceVolume: status = await reconciler.status(of: spec.identity)
+            case .app: if let appID = spec.appID { appStatuses[appID] = await reconciler.status(of: spec.identity) }
+            case .meter: break
+            }
+        }
         return EngineSnapshot(
             devices: halState.devices, output: outputState(), input: inputState(),
             systemOutputUID: halState.systemOutput, capturePermission: permission,
-            softwareVolumeStatus: status, superVolumeKeysEnabled: config.superVolumeKeysEnabled
+            softwareVolumeStatus: status, superVolumeKeysEnabled: config.superVolumeKeysEnabled,
+            apps: AppLister.rows(
+                groups: groups, config: config, seenPlaying: seenPlaying, snapshot: halState, statuses: appStatuses
+            )
         )
     }
 
+    /// Every operation ends here, so the meters always read the sessions
+    /// that are running now.
     private func publish() async {
+        meters.set(await reconciler.running)
         broadcaster.publish(await makeSnapshot())
     }
 }
