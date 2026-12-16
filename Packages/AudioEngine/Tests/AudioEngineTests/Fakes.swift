@@ -97,7 +97,13 @@ final class FakeSession: RunningSession, @unchecked Sendable {
         lock.withLock { SessionHealth(callbacks: fakeCallbacks, inputPeak: fakePeak, nanGuardHits: 0) }
     }
 
+    /// The audio service restarted: from here on nothing may be called on it.
+    var isStale: Bool { lock.withLock { stale } }
+    private var stale = false
+    func goStale() { lock.withLock { stale = true } }
+
     func stop() async {
+        if isStale { return abandon() }
         lock.withLock { stops += 1 }
         events?.add("stop \(current.subject)")
     }
@@ -120,6 +126,8 @@ final class FakeSessionBuilder: SessionBuilding, @unchecked Sendable {
 
     /// Sessions built successfully, oldest first.
     var sessions: [FakeSession] { lock.withLock { made } }
+    /// The audio service restarts: every session built so far is dead.
+    func simulateServiceRestart() { sessions.forEach { $0.goStale() } }
     /// Every call to `makeSession`, including the ones that threw.
     var makeCount: Int { lock.withLock { attempts } }
 

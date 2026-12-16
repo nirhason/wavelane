@@ -84,7 +84,9 @@ actor Reconciler {
     ///    them. Before a strip goes, its output takes the app back.
     ///
     /// `firstTry`: the devices may still be settling and the caller comes
-    /// back in a moment. A build that fails is then no mark against it.
+    /// back in a moment. A build that fails is then no mark against it, and
+    /// a session that is no longer wanted goes only if another one has taken
+    /// its place: the device may be whole again by then.
     @discardableResult
     func reconcile(_ desired: [SessionSpec], firstTry: Bool = false) async -> [BuildFailure] {
         wanted = Dictionary(desired.map { ($0.identity, $0) }, uniquingKeysWith: { _, latest in latest })
@@ -109,10 +111,20 @@ actor Reconciler {
         }
         syncLive()
         for identity in order where wanted[identity] == nil {
+            if firstTry, !isReplaced(identity) { continue }
             await stopSession(identity)
         }
         return result
     }
+
+    /// Whether a wanted session about the same thing is running.
+    private func isReplaced(_ identity: String) -> Bool {
+        guard let subject = live[identity]?.spec.subject else { return false }
+        return live.contains { $0.key != identity && wanted[$0.key] != nil && $0.value.spec.subject == subject }
+    }
+
+    /// Whether a session runs that the latest `reconcile` did not ask for.
+    var hasLeftovers: Bool { order.contains { wanted[$0] == nil } }
 
     /// Builds the session again from its latest spec, then stops the old
     /// one, which keeps doing whatever it still can until then. Tries even a
@@ -163,16 +175,17 @@ actor Reconciler {
         nextAttempt.removeAll()
     }
 
-    /// After the audio service restarted: every object ID the sessions hold
-    /// is stale and may now name something else, so nothing is called on them.
-    func abandonAll() {
-        let sessions = running
-        live.removeAll()
-        order.removeAll()
-        wanted.removeAll()
+    /// After the audio service restarted: every object ID a session from
+    /// before holds is stale and may now name something else, so nothing is
+    /// called on it. A session built since then is sound, and stays: let go
+    /// of without being stopped, it would go on muting and playing for as
+    /// long as the app runs, with nobody to turn it up or down.
+    func abandonStale() {
+        let stale = order.filter { live[$0]?.isStale == true }
         forgetFailures()
-        Log.sessions.notice("abandoned \(sessions.count) session(s) after an audio service restart")
-        for session in sessions { session.abandon() }
+        Log.sessions.notice("abandoned \(stale.count) session(s) after an audio service restart")
+        for identity in stale { live.removeValue(forKey: identity)?.abandon() }
+        order.removeAll(where: stale.contains)
     }
 
     private func attemptIsDue(_ identity: String) -> Bool {

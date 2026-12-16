@@ -25,6 +25,8 @@ public enum SessionError: Error, Equatable, Sendable {
 /// system, see spike 17.)
 final class TapIO: @unchecked Sendable {
     private let lock = NSLock()
+    /// Noted before the first object is made.
+    private let epoch = ServiceEpoch.current
     private var strip: OpaquePointer?
     private let description: CATapDescription
     private var tapID = AudioObjectID(kAudioObjectUnknown)
@@ -141,6 +143,10 @@ final class TapIO: @unchecked Sendable {
         sc_strip_set_gain(strip, gain)
     }
 
+    /// The audio service has restarted since this was made, so none of its
+    /// IDs may be used any more.
+    var isStale: Bool { epoch != ServiceEpoch.current }
+
     /// After the audio service restarted, the IDs held here are stale and
     /// may name another app's objects: forget them without calling the HAL.
     /// The strip is deliberately not freed, in case an IO thread of the old
@@ -215,7 +221,7 @@ final class TapIO: @unchecked Sendable {
     func setProcesses(_ processes: [AudioObjectID]) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard tapID != kAudioObjectUnknown else { return false }
+        guard tapID != kAudioObjectUnknown, !isStale else { return false }
         description.processes = processes
         var address = AudioObject.address(kAudioTapPropertyDescription)
         var reference: CATapDescription = description
@@ -263,6 +269,7 @@ final class TapIO: @unchecked Sendable {
     /// not return while a cycle is still in the IOProc, but a cycle that did
     /// outlive it would otherwise write into freed memory.
     func stop() {
+        if isStale { return abandon() }
         lock.lock()
         defer { lock.unlock() }
         if aggregateID != kAudioObjectUnknown {

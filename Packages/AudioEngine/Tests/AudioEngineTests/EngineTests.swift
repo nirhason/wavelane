@@ -472,6 +472,53 @@ import Testing
         #expect(probe.recheckCount == 2)
     }
 
+    /// A doubt from before the sound, or from before sleep, counts no more.
+    @Test func capturedSoundSettlesADoubt() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        await otherAudioStarts(on: ["dell"], hal)
+        probe.result = .denied
+        await engine.tick()
+        for second in 1...6 {
+            clock.advance(by: .seconds(1))
+            builder.sessions.last?.report(callbacks: UInt64(second * 90), inputPeak: 0)
+            await engine.tick()
+        }
+        await engine.waitForProbe()
+        #expect(probe.recheckCount == 1)
+        builder.sessions.last?.report(callbacks: 900, inputPeak: 0.3)
+        await engine.tick()
+        clock.advance(by: Engine.doubtPeriod)
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(probe.recheckCount == 1)
+        #expect(await engine.currentSnapshot().capturePermission == .granted)
+    }
+
+    /// Two wrong answers in a row are not for good either.
+    @Test func aPermissionThatWasLostIsLookedForAgain() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        await otherAudioStarts(on: ["dell"], hal)
+        probe.result = .denied
+        await engine.tick()
+        for second in 1...10 {
+            clock.advance(by: .seconds(1))
+            builder.sessions.last?.report(callbacks: UInt64(second * 90), inputPeak: 0)
+            await engine.tick()
+            await engine.waitForProbe()
+        }
+        #expect(await engine.currentSnapshot().capturePermission == .denied)
+        probe.result = .granted
+        clock.advance(by: .seconds(60))
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(await engine.currentSnapshot().capturePermission == .granted)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
     /// The user goes to System Settings, allows it, and opens the panel.
     @Test func openingThePanelNoticesThatThePermissionWasGranted() async {
         probe.result = .denied
@@ -560,11 +607,91 @@ import Testing
         let hal = FakeHAL(defaultOutput: "dell")
         let engine = await makeEngine(hal)
         await engine.apply(.setOutputLevel(0.4))
+        builder.simulateServiceRestart()
         hal.send(.serviceRestarted)
         #expect(await eventually { builder.makeCount == 2 })
         // The IDs the old session held are stale: nothing is called on them.
         #expect(builder.sessions[0].abandonCount == 1)
         #expect(builder.sessions[0].stopCount == 0)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    /// The service restarted during sleep, and the news of it comes after
+    /// the news of waking up.
+    @Test func aRestartHeardOfAfterWakingLeavesTheNewSessionAlone() async throws {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        await engine.apply(.systemWillSleep)
+        builder.simulateServiceRestart()
+        await engine.apply(.systemDidWake)
+        hal.send(.serviceRestarted)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(builder.makeCount == 2)
+        #expect(builder.sessions.map(\.stopCount) == [0, 0])
+        #expect(builder.sessions.map(\.abandonCount) == [1, 0])
+        await engine.apply(.setOutputLevel(1))
+        #expect(builder.sessions[1].stopCount == 1)
+    }
+
+    /// For a moment the output says it has no channels. Everything would
+    /// play at full level until the next look.
+    @Test func anOutputThatIsNotWholeForAMomentKeepsItsSession() async throws {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        let half = DeviceInfo(
+            uid: "dell", name: "DELL", transport: .displayPort, outputChannels: 0, inputChannels: 0,
+            sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true
+        )
+        let before = hal.snapshotCount
+        hal.simulateDevices([FakeHAL.builtIn, half, FakeHAL.mic])
+        hal.send(.topologyChanged)
+        #expect(await eventually { hal.snapshotCount > before })
+        hal.simulateDevices([FakeHAL.builtIn, FakeHAL.dell, FakeHAL.mic])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(builder.makeCount == 1)
+        #expect(builder.sessions[0].stopCount == 0)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    /// A build that fails changes the list of devices twice. The engine must
+    /// not go on answering its own attempts.
+    @Test func eventsWithoutEndDoNotMeanAttemptsWithoutEnd() async throws {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        builder.failWith(SessionError.unsupportedFormat("never"))
+        await engine.apply(.setOutputLevel(0.4))
+        for _ in 1...100 {
+            hal.send(.topologyChanged)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(builder.makeCount < 10)
+        withExtendedLifetime(engine) {}
+    }
+
+    /// The output was given up on while the audio service was down. When it
+    /// is back the devices are the same as ever, and that must be enough.
+    @Test func aQuarantineEndsWhenTheSystemCanBeReadAgain() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        hal.simulateFailingLooks(true)
+        builder.failWith(SessionError.unsupportedFormat("down"))
+        builder.simulateServiceRestart()
+        hal.send(.serviceRestarted)
+        #expect(await eventually { builder.sessions[0].abandonCount == 1 })
+        for _ in 1...12 {
+            clock.advance(by: .milliseconds(500))
+            await engine.tick()
+        }
+        guard case .quarantined = await engine.currentSnapshot().softwareVolumeStatus else {
+            Issue.record("expected quarantine")
+            return
+        }
+        hal.simulateFailingLooks(false)
+        builder.failWith(nil)
+        await engine.tick()
         #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
     }
 

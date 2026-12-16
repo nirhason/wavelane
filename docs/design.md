@@ -175,8 +175,9 @@ never a Swift closure.
    least 10 ms. Every strip output is guarded against NaN and denormals.
 3. **Reconcile, don't react.** Any HAL event → fresh snapshot, at once for
    the first event after a quiet spell and once per 200 ms for what follows
-   (a change of devices is always answered a second time, when it has
-   settled; a failed build in the first answer does not count) → `GraphPlanner.plan(config, snapshot)` → diff → tear down and
+   (a change of devices is always answered again once it has settled; until
+   then a failed build does not count, and a session goes only if another
+   has taken its place) → `GraphPlanner.plan(config, snapshot)` → diff → tear down and
    rebuild with fades. A live aggregate is never mutated, except for the tap
    description.
 4. Session lifecycle: idle → building → priming → running (fade in) →
