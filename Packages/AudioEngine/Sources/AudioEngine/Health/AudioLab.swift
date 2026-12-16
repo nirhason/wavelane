@@ -54,6 +54,8 @@ public enum AudioLab {
             case "boost": try await boost(context, &report)
             case "handover": try await handover(context, &report)
             case "engine": try await engine(context, &report)
+            case _ where scenario.hasPrefix("redirect:"):
+                try await redirect(context, to: String(scenario.dropFirst("redirect:".count)), &report)
             case "probe": try await probe(context, &report)
             case "inputs-look": try inputs(context, &report, .look)
             case "inputs-run": try inputs(context, &report, .run)
@@ -82,7 +84,8 @@ public enum AudioLab {
         }
 
         /// A listen-only reading of the output, leaving out some processes.
-        func probe(excluding processes: [AudioObjectID], _ name: String) throws -> TapIO {
+        func probe(excluding processes: [AudioObjectID], _ name: String, on other: DeviceInfo? = nil) throws -> TapIO {
+            let device = other ?? device
             let tap = CATapDescription(excludingProcesses: processes, deviceUID: device.uid, stream: 0)
             tap.muteBehavior = .unmuted
             let io = try TapIO(
@@ -379,6 +382,71 @@ public enum AudioLab {
         await engine.apply(.systemWillSleep)
         await pause(0.5)
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// The tone's app is sent to another output through the real engine.
+    /// That output's own volume is turned to nothing for the length of the
+    /// measurement and put back, so nothing is heard; the readings are
+    /// taken before that volume.
+    private static func redirect(_ c: Context, to targetUID: DeviceUID, _ report: inout LabReport) async throws {
+        guard let target = try SystemHAL().snapshot().device(targetUID), target.supportsAppSessions else {
+            report.error = "no usable output \(targetUID)"
+            return
+        }
+        let saved = silenceHardware(target.uid)
+        for (element, level) in saved { report.numbers["targetVolumeBefore.\(element)"] = Double(level) }
+        guard !saved.isEmpty else {
+            report.error = "the target's volume cannot be turned down, so this would be heard"
+            return
+        }
+        defer {
+            restoreHardware(target.uid, saved)
+            for (element, level) in silenceHardware(target.uid, readOnly: true) {
+                report.numbers["targetVolumeAfter.\(element)"] = Double(level)
+            }
+        }
+        let atSource = try c.probe(excluding: [c.tone], "source")
+        defer { atSource.stop() }
+        let atTarget = try c.probe(excluding: [c.tone], "target", on: target)
+        defer { atTarget.stop() }
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wavelane-lab-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = Engine(
+            hal: SystemHAL(), sessions: SystemSessionBuilder(), store: ConfigStore(directory: folder),
+            permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) }
+        )
+        await engine.start()
+        let groups = ProcessGrouper.groups(try SystemHAL().snapshot().processes, ownPID: getpid())
+        guard let id = groups.first(where: { $0.pids.contains(c.tonePID) })?.bundleID else {
+            report.error = "the tone's process is in no group"
+            return
+        }
+        report.notes.append("source \(c.device.name) at \(c.device.sampleRate) Hz, target \(target.name) at \(target.sampleRate) Hz")
+
+        func record(_ name: String) async {
+            await pause(1.5)
+            _ = peak(atSource)
+            _ = peak(atTarget)
+            await pause(0.8)
+            report.numbers["\(name).renderedAtSource"] = peak(atSource)
+            report.numbers["\(name).renderedAtTarget"] = peak(atTarget)
+            let row = await engine.currentSnapshot().apps.first { $0.id == id }
+            report.notes.append("\(name): status \(row.map { "\($0.status)" } ?? "no row"), output \(row?.outputDeviceUID ?? "its own"), volume \(row?.volume ?? -1)")
+        }
+
+        await pause(2)
+        await record("untouched")
+        await engine.apply(.setAppOutput(id, target.uid))
+        await record("sent")
+        await engine.apply(.setAppVolume(id, 0.5))
+        await record("sentAt50")
+        await engine.apply(.setAppOutput(id, nil))
+        await record("backAt50")
+        await engine.apply(.setAppVolume(id, 1))
+        await record("back")
+        await engine.apply(.systemWillSleep)
+        await pause(0.5)
     }
 
     /// Listens only: what reaches the output besides the tone (whatever the

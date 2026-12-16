@@ -103,6 +103,7 @@ final class SampleEngine: @unchecked Sendable {
             case let .setAppHidden(id, hidden): change(id) { $0.hidden = hidden }
             case let .setAppExcluded(id, excluded):
                 change(id) { $0.exclusion = excluded ? .user : nil }
+            case let .setAppOutput(id, uid): change(id) { $0.outputDeviceUID = uid }
             case let .retryApp(id): change(id) { $0.status = .running }
             case .requestCapturePermission, .retrySoftwareVolume, .setPanelOpen, .systemWillSleep, .systemDidWake:
                 break
