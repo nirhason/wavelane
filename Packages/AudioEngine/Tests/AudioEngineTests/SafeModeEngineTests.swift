@@ -59,6 +59,7 @@ import Testing
     @Test func leavingSafeModeBuildsEverything() async {
         let engine = await makeEngine(safeMode: true)
         await engine.apply(.leaveSafeMode)
+        await engine.waitForProbe()
         #expect(builder.sessions.count == 2)
         #expect(await !engine.currentSnapshot().safeMode)
     }
@@ -70,5 +71,25 @@ import Testing
         await engine.apply(.systemDidWake)
         #expect(builder.sessions.isEmpty)
         #expect(await engine.currentSnapshot().safeMode)
+    }
+
+    /// Asking for the permission plays and listens to a test sound. Not in
+    /// Safe Mode: it waits until the user turns things back on.
+    @Test func thePermissionIsNotTriedInSafeMode() async {
+        let engine = await makeEngine(safeMode: true)
+        #expect(probe.count == 0)
+        await engine.apply(.leaveSafeMode)
+        await engine.waitForProbe()
+        #expect(probe.count == 1)
+    }
+
+    /// With nothing running, this app has no say over the output's volume,
+    /// and must not say it has: the volume keys would be taken and do nothing.
+    @Test func inSafeModeTheOutputIsNotOursToControl() async {
+        let engine = await makeEngine(safeMode: true)
+        #expect(await engine.currentSnapshot().output.control == .unavailable)
+        await engine.apply(.leaveSafeMode)
+        await engine.waitForProbe()
+        #expect(await engine.currentSnapshot().output.control == .software)
     }
 }

@@ -47,7 +47,7 @@ public enum GraphPlanner {
                 if let target {
                     // Nothing else turns the app down on the output it was
                     // sent to: the strip applies that output's own volume.
-                    gain *= softwareGain(of: target, config: config)
+                    gain *= softwareGain(of: target, config: config, inUse: target.uid == snapshot.defaultOutput)
                 } else if let deviceSession, deviceSession.device.uid == device.uid {
                     // The strip takes the app out of the output's own tap, so
                     // it has to apply the output's volume itself.
@@ -103,9 +103,12 @@ public enum GraphPlanner {
     }
 
     /// What an output's saved software volume makes of a sound played there.
-    static func softwareGain(of device: DeviceInfo, config: Config) -> Float {
+    static func softwareGain(of device: DeviceInfo, config: Config, inUse: Bool) -> Float {
         guard device.supportsSoftwareVolume, let volume = config.softwareVolume[device.uid] else { return 1 }
-        return volume.muted ? 0 : VolumeTaper.gain(forSlider: volume.level)
+        // A mute counts only on the output in use, where the Output row
+        // shows it and can undo it. The level counts anywhere: it is all
+        // that turns down an output with no volume of its own.
+        return volume.muted && inUse ? 0 : VolumeTaper.gain(forSlider: volume.level)
     }
 
     /// Where the app is heard: the one device it plays to. An app that has

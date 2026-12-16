@@ -152,12 +152,14 @@ actor Reconciler {
     /// What a session should be right now. An output's tap may only leave
     /// out the apps whose own strip is really running: an app whose strip
     /// failed to start, or was stopped, stays in the output's tap, or it
-    /// would play at full level on an output the user turned down.
+    /// would play at full level on an output the user turned down. That
+    /// holds wherever the strip was to run: an app sent to another output
+    /// still plays here for as long as nothing has taken it over.
     private func effective(_ spec: SessionSpec) -> SessionSpec {
         guard spec.kind == .deviceVolume, !spec.processes.isEmpty else { return spec }
         let unrendered = Set(
             wanted.values
-                .filter { $0.kind == .app && $0.deviceUID == spec.deviceUID && live[$0.identity] == nil }
+                .filter { $0.kind == .app && live[$0.identity] == nil }
                 .flatMap(\.processes)
         )
         var copy = spec

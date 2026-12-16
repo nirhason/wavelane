@@ -146,7 +146,7 @@ struct MixerView: View {
     /// to end it.
     private var safeModeNotice: some View {
         NoticeRow(
-            text: "Safe Mode: Wavelane did not start properly twice in a row, so it is not changing any sound right now.",
+            text: "Safe Mode: Wavelane is not changing any sound right now. It starts this way after failing to start twice, or with Option held down.",
             action: "Turn Back On"
         ) {
             model.send(.leaveSafeMode)
@@ -177,6 +177,7 @@ struct MixerView: View {
             }
             if !snapshot.profiles.isEmpty { Divider() }
             Button("Save Current as Profile…", action: onSaveProfile)
+                .disabled(snapshot.profiles.count >= Config.profileLimit)
             if !snapshot.profiles.isEmpty {
                 Menu("Delete Profile") {
                     ForEach(snapshot.profiles, id: \.self) { name in

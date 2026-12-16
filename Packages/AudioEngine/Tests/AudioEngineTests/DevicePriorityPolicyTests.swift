@@ -31,6 +31,14 @@ import Testing
         #expect(choice(["airpods", "dell"], before: ["dell"], after: ["dell", "airpods", "hdmi"], defaultBefore: "dell", defaultNow: "hdmi") == "airpods")
     }
 
+    /// The system likes to move to whatever was plugged in last. If that is
+    /// an output the user ranked below the one they were using, go back.
+    @Test func aLessPreferredNewcomerTheSystemMovedToGivesWayToTheOneInUse() {
+        #expect(choice(["airpods", "dell"], before: ["airpods"], after: ["dell", "airpods"], defaultBefore: "airpods", defaultNow: "dell") == "airpods")
+        // But not to an output the user never ranked: that is the system's business.
+        #expect(choice(["dell"], before: ["speakers"], after: ["speakers", "hdmi", "dell"], defaultBefore: "speakers", defaultNow: "dell") == nil)
+    }
+
     @Test func nothingIsDoneWhenTheSystemAlreadyChoseIt() {
         #expect(choice(["airpods", "dell"], before: ["dell"], after: ["dell", "airpods"], defaultBefore: "dell", defaultNow: "airpods") == nil)
     }

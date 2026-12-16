@@ -167,7 +167,18 @@ public struct Config: Codable, Sendable, Equatable {
         }
         apps = decoded
         outputPriority = (try? container.decodeIfPresent([DeviceUID].self, forKey: .outputPriority)) ?? []
-        profiles = (try? container.decodeIfPresent([String: [String: AppSound]].self, forKey: .profiles)) ?? [:]
+        // The same for profiles: a sound that cannot be read costs that
+        // sound, and a profile that cannot be read costs that profile.
+        var read: [String: [String: AppSound]] = [:]
+        if let names = try? container.nestedContainer(keyedBy: AnyKey.self, forKey: .profiles) {
+            for name in names.allKeys {
+                guard let sounds = try? names.nestedContainer(keyedBy: AnyKey.self, forKey: name) else { continue }
+                read[name.stringValue] = sounds.allKeys.reduce(into: [:]) { result, app in
+                    result[app.stringValue] = try? sounds.decode(AppSound.self, forKey: app)
+                }
+            }
+        }
+        profiles = read
     }
 
     /// Values a hand-edited or damaged file could carry, brought back in range.

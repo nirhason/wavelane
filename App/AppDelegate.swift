@@ -51,13 +51,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let launchGuard = LaunchGuard(directory: Engine.supportDirectory)
         let failedBefore = launchGuard.begin()
         let safeMode = failedBefore || NSEvent.modifierFlags.contains(.option)
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(Int(LaunchGuard.healthyAfter.components.seconds))) {
-            launchGuard.markHealthy()
-        }
         self.launchGuard = launchGuard
 
         let engine = Engine.live(safeMode: safeMode)
         let model = MixerModel(engine: engine)
+        // A launch counts as a good one once it has run for a while with
+        // sound in its hands. Time spent in Safe Mode proves nothing: the
+        // count is kept until the user has turned things back on and the
+        // app has survived that, so that if it fails again the next launch
+        // is in Safe Mode again.
+        Task { @MainActor in
+            if safeMode {
+                // Until the engine's first snapshot arrives (it lists no
+                // devices before that) "not in Safe Mode" means nothing.
+                repeat { try? await Task.sleep(for: .seconds(1)) }
+                while model.snapshot.safeMode || model.snapshot.devices.isEmpty
+            }
+            try? await Task.sleep(for: LaunchGuard.healthyAfter)
+            launchGuard.markHealthy()
+        }
         let controller = StatusItemController(model: model)
         controller.loginItem = LoginItem(service: SystemLoginItemService())
         self.engine = engine

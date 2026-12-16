@@ -26,12 +26,13 @@ public struct EndpointState: Sendable, Equatable {
 
 extension EngineSnapshot {
     /// The parts of the snapshot that come straight from the settings.
-    func with(_ config: Config) -> EngineSnapshot {
+    func with(_ config: Config, chosenProfile: String? = nil) -> EngineSnapshot {
         var copy = self
         copy.outputPriority = config.outputPriority
         copy.profiles = config.profiles.keys.sorted()
         let sounds = config.currentSounds
-        copy.activeProfile = copy.profiles.first { config.profiles[$0] == sounds }
+        let matching = copy.profiles.filter { config.profiles[$0] == sounds }
+        copy.activeProfile = matching.first { $0 == chosenProfile } ?? matching.first
         return copy
     }
 }
@@ -173,6 +174,14 @@ public actor Engine {
     static let ticksPerHealthLine = 120
     private var plan: [SessionSpec] = []
     private var asleep = false
+    /// Until then outputs that come and go switch nothing; see `refreshHAL`.
+    private var priorityQuietUntil: ContinuousClock.Instant?
+    /// How long after waking, or after the audio service restarted, the
+    /// order of preferred outputs is left out of it.
+    static let priorityQuietPeriod: Duration = .seconds(30)
+    /// The profile the user last saved or applied: of several that match
+    /// what the apps sound like, this is the one shown as active.
+    private var chosenProfile: String?
     private var started = false
     private var hasHALState = false
     private var safeMode: Bool
@@ -331,7 +340,10 @@ public actor Engine {
             let restarted = events.contains(.serviceRestarted)
             // After a restart every Core Audio object we held is gone, and
             // the IDs we hold may already name something else.
-            if restarted { await self.reconciler.abandonAll() }
+            if restarted {
+                await self.reconciler.abandonAll()
+                self.priorityQuietUntil = self.now() + Self.priorityQuietPeriod
+            }
             self.refreshHAL()
             // A volume slider being dragged sends several events a second;
             // only changes to what exists are worth a line in the log.
@@ -377,7 +389,8 @@ public actor Engine {
         case .requestCapturePermission:
             // A running session already has the permission, and a probe
             // beside it would only disturb what it plays.
-            if await reconciler.running.isEmpty { startProbe(recheck: false) }
+            // And not in Safe Mode: the probe plays and listens to a sound.
+            if !safeMode, await reconciler.running.isEmpty { startProbe(recheck: false) }
         case .retrySoftwareVolume:
             await retry { $0.kind == .deviceVolume }
         case let .setAppVolume(id, volume):
@@ -410,9 +423,11 @@ public actor Engine {
             guard let name = Config.profileName(raw),
                   config.profiles[name] != nil || config.profiles.count < Config.profileLimit else { break }
             config.profiles[name] = config.currentSounds
+            chosenProfile = name
             try? store.save(config)
         case let .applyProfile(name):
             guard let sounds = config.profiles[name] else { break }
+            chosenProfile = name
             Log.engine.notice("applying a profile of \(sounds.count) app(s)")
             // Every app that sounds like anything now, and every app the
             // profile speaks of: the rest have nothing to change.
@@ -443,6 +458,7 @@ public actor Engine {
         case .systemDidWake:
             Log.engine.notice("wake: planning afresh")
             asleep = false
+            priorityQuietUntil = now() + Self.priorityQuietPeriod
             await reconciler.stopAll()
             refreshHAL()
             await replan()
@@ -565,7 +581,11 @@ public actor Engine {
         // Outputs came or went since the last look: the user's order of
         // preferred outputs may call for another one. Not at the first
         // look: starting the app is no reason to switch.
-        if hasHALState, let preferred = DevicePriorityPolicy.choice(
+        // Nor asleep, nor just after waking or after the audio service came
+        // back, when outputs vanish and return with nobody plugging anything
+        // in; nor in Safe Mode, which changes nothing.
+        let settled = priorityQuietUntil.map { now() >= $0 } ?? true
+        if hasHALState, !asleep, !safeMode, settled, let preferred = DevicePriorityPolicy.choice(
             priority: config.outputPriority,
             outputsBefore: Self.outputs(of: halState), outputsNow: Self.outputs(of: fresh),
             defaultBefore: halState.defaultOutput, defaultNow: fresh.defaultOutput
@@ -624,7 +644,9 @@ public actor Engine {
                 muted: halState.hardwareOutputMuted ?? false, control: .hardware
             )
         }
-        guard device.supportsSoftwareVolume else {
+        // In Safe Mode nothing of ours runs, so the volume is not ours to
+        // set: saying otherwise would take the volume keys and do nothing.
+        guard device.supportsSoftwareVolume, !safeMode else {
             return EndpointState(deviceUID: device.uid, level: 1, muted: false, control: .unavailable)
         }
         let entry = config.softwareVolume[device.uid] ?? .init(level: 1, muted: false)
@@ -662,7 +684,7 @@ public actor Engine {
                 groups: groups, config: config, seenPlaying: seenPlaying, snapshot: halState, statuses: appStatuses
             ),
             safeMode: safeMode
-        ).with(config)
+        ).with(config, chosenProfile: chosenProfile)
     }
 
     /// Every operation ends here, so the meters always read the sessions

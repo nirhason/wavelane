@@ -116,4 +116,31 @@ import Testing
         #expect(config.profiles["Loud"]?["a"]?.volume == BoostMapping.maximum)
         #expect(config.profiles["Loud"]?["b"] == AppSound(volume: 0.5, muted: true, outputDeviceUID: "dell"))
     }
+
+    @Test func oneUnreadableSoundCostsThatEntryAndNotEveryProfile() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let json = #"""
+        {"version": 3, "profiles": {"Good": {"a": {"volume": 0.5, "muted": false}},
+         "Mixed": {"a": "nonsense", "b": {"volume": 0.4}}, "Broken": 7}}
+        """#
+        try Data(json.utf8).write(to: directory.appendingPathComponent("config.json"))
+        let config = saved
+        #expect(config.profiles["Good"] == ["a": AppSound(volume: 0.5)])
+        #expect(config.profiles["Mixed"] == ["b": AppSound(volume: 0.4)])
+        #expect(config.profiles["Broken"] == nil)
+    }
+
+    /// Two profiles can say the same thing. The one the user chose is the
+    /// one that is ticked.
+    @Test func ofTwoProfilesThatMatchTheChosenOneIsActive() async {
+        let engine = await makeEngine()
+        await engine.apply(.setAppVolume(Self.music, 0.5))
+        await engine.apply(.saveProfile("A"))
+        await engine.apply(.saveProfile("B"))
+        #expect(await engine.currentSnapshot().activeProfile == "B")
+        await engine.apply(.applyProfile("A"))
+        #expect(await engine.currentSnapshot().activeProfile == "A")
+        await engine.apply(.applyProfile("B"))
+        #expect(await engine.currentSnapshot().activeProfile == "B")
+    }
 }

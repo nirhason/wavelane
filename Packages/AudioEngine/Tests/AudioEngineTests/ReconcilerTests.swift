@@ -283,6 +283,22 @@ import Testing
         #expect(await reconciler.running.first?.spec.processes == [10])
     }
 
+    /// An app sent to another output is left out of the tap of the output
+    /// it plays to. If its strip on the other output cannot start, nothing
+    /// is turning it down, so it has to go back into that tap.
+    @Test func aStripOnAnotherOutputThatCouldNotStartStaysInTheOutputsTap() async {
+        let reconciler = makeReconciler()
+        builder.fail(kinds: [.app])
+        await reconciler.reconcile([appSpec(on: "builtin"), deviceVolumeSpec(leavingOut: [10])])
+        #expect(await reconciler.running.map(\.spec.kind) == [.deviceVolume])
+        #expect(await reconciler.running.first?.spec.processes == [])
+
+        builder.fail(kinds: [])
+        clock.advance(by: .seconds(2))
+        await reconciler.reconcile([appSpec(on: "builtin"), deviceVolumeSpec(leavingOut: [10])])
+        #expect(await reconciler.running.first?.spec.processes == [10])
+    }
+
     @Test func aQuarantinedStripGoesBackIntoTheOutputsTap() async {
         let reconciler = makeReconciler()
         await reconciler.reconcile([appSpec(), deviceVolumeSpec(leavingOut: [10])])

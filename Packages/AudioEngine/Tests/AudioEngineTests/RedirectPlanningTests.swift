@@ -50,10 +50,29 @@ import Testing
             config(AppSettings(outputDeviceUID: "dell"), dell: .init(level: 0.5, muted: false)), snapshot([Self.music])
         )
         #expect(specs.map(\.gain) == [VolumeTaper.gain(forSlider: 0.5)])
-        let muted = plan(
+    }
+
+    /// A mute is of the moment, and the only place to undo it is the Output
+    /// row, which shows the output in use. Left behind on an output that is
+    /// no longer in use, it would silence an app sent there with no way to
+    /// see why. The level is kept: it is what stops a monitor with no volume
+    /// of its own from playing at full.
+    @Test func aMuteLeftOnAnOutputNoLongerInUseDoesNotSilenceAnAppSentThere() {
+        let specs = plan(
             config(AppSettings(outputDeviceUID: "dell"), dell: .init(level: 0.5, muted: true)), snapshot([Self.music])
         )
-        #expect(muted.map(\.gain) == [0])
+        #expect(specs.map(\.gain) == [VolumeTaper.gain(forSlider: 0.5)])
+    }
+
+    /// Sent to the output in use, the app is as muted as everything else there.
+    @Test func anAppSentToTheMutedOutputInUseIsSilent() {
+        // Music plays to the speakers; the monitor is the output in use.
+        let specs = plan(
+            config(AppSettings(outputDeviceUID: "dell"), dell: .init(level: 0.5, muted: true)),
+            snapshot([Self.music], default: "dell")
+        )
+        let strip = specs.first { $0.appID == "com.apple.Music" }
+        #expect(strip?.gain == 0)
     }
 
     @Test func anOutputThatIsNotThereLeavesTheAppWhereItPlays() {

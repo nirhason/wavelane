@@ -9,6 +9,8 @@
 ///   least preferred);
 /// - when the output in use **goes away**, the most preferred one that is
 ///   still connected is chosen;
+/// - if the system moves, on such a connection, to an output ranked below
+///   the one that was in use, the one that was in use is put back;
 /// - nothing else ever switches. In particular an output the user picked by
 ///   hand stays until one of those two things happens, and an output that
 ///   is not in the order is left to the system.
@@ -21,10 +23,18 @@ public enum DevicePriorityPolicy {
         priority: [DeviceUID], outputsBefore: Set<DeviceUID>, outputsNow: Set<DeviceUID>,
         defaultBefore: DeviceUID?, defaultNow: DeviceUID?
     ) -> DeviceUID? {
+        func rank(_ uid: DeviceUID?) -> Int { uid.flatMap(priority.firstIndex(of:)) ?? Int.max }
         let arrived = outputsNow.subtracting(outputsBefore)
         if let best = priority.firstIndex(where: arrived.contains) {
-            let inUse = defaultNow.flatMap(priority.firstIndex(of:)) ?? Int.max
-            return best < inUse ? priority[best] : nil
+            // What the newcomer has to beat is the output that was in use
+            // when it arrived, wherever the system has moved since.
+            let stillThere = defaultBefore.map(outputsNow.contains) ?? false
+            let inUse = stillThere ? rank(defaultBefore) : rank(defaultNow)
+            if best < inUse { return priority[best] == defaultNow ? nil : priority[best] }
+            // It does not beat it. If the system moved to something the user
+            // ranked lower all the same, go back.
+            if stillThere, defaultNow != defaultBefore, rank(defaultNow) > inUse { return defaultBefore }
+            return nil
         }
         if let defaultBefore, !outputsNow.contains(defaultBefore) {
             let best = priority.first(where: outputsNow.contains)

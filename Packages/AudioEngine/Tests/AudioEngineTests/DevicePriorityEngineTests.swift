@@ -73,4 +73,57 @@ import Testing
         await devicesChange(hal, to: [FakeHAL.builtIn, third])
         #expect(await eventually { hal.defaultDeviceCalls.last?.uid == "third" })
     }
+
+    /// Going to sleep and waking up makes outputs vanish and come back.
+    /// None of that is the user plugging something in.
+    @Test func sleepingAndWakingSwitchesNothing() async {
+        let hal = FakeHAL(defaultOutput: "builtin")
+        hal.simulateDevices([FakeHAL.builtIn, FakeHAL.dell])
+        let engine = await makeEngine(hal)
+        // The user ranks the monitor first, and is on the speakers by choice.
+        await engine.apply(.setOutputPriority(["dell", "builtin"]))
+        await engine.apply(.systemWillSleep)
+        await devicesChange(hal, to: [FakeHAL.builtIn])
+        await engine.apply(.systemDidWake)
+        await devicesChange(hal, to: [FakeHAL.builtIn, FakeHAL.dell])
+        #expect(hal.defaultDeviceCalls.isEmpty)
+
+        // Later, a real unplugging and plugging in still counts.
+        clock.advance(by: .seconds(60))
+        await devicesChange(hal, to: [FakeHAL.builtIn])
+        await devicesChange(hal, to: [FakeHAL.builtIn, FakeHAL.dell])
+        #expect(await eventually { hal.defaultDeviceCalls.last?.uid == "dell" })
+    }
+
+    @Test func theAudioServiceRestartingSwitchesNothing() async {
+        let hal = FakeHAL(defaultOutput: "builtin")
+        hal.simulateDevices([FakeHAL.builtIn, FakeHAL.dell])
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputPriority(["dell", "builtin"]))
+        let before = hal.snapshotCount
+        hal.simulateDevices([FakeHAL.builtIn])
+        hal.send(.serviceRestarted)
+        #expect(await eventually { hal.snapshotCount > before })
+        await devicesChange(hal, to: [FakeHAL.builtIn, FakeHAL.dell])
+        #expect(hal.defaultDeviceCalls.isEmpty)
+        _ = engine
+    }
+
+    @Test func inSafeModeNothingIsSwitched() async {
+        let hal = FakeHAL(defaultOutput: "builtin")
+        hal.simulateDevices([FakeHAL.builtIn])
+        try? ConfigStore(directory: directory).save({
+            var config = Config()
+            config.outputPriority = ["dell", "builtin"]
+            return config
+        }())
+        let engine = Engine(
+            hal: hal, sessions: builder, store: ConfigStore(directory: directory),
+            now: { [clock] in clock.now }, debounce: .milliseconds(20), watchdogInterval: nil, ownPID: 1,
+            safeMode: true
+        )
+        await engine.start()
+        await devicesChange(hal, to: [FakeHAL.builtIn, FakeHAL.dell])
+        #expect(hal.defaultDeviceCalls.isEmpty)
+    }
 }
