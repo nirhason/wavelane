@@ -51,6 +51,7 @@ public enum AudioLab {
             switch scenario {
             case "meter": try await meter(context, &report)
             case "strip": try await strip(context, &report)
+            case "eq": try await equalizer(context, &report)
             case "boost": try await boost(context, &report)
             case "handover": try await handover(context, &report)
             case "engine": try await engine(context, &report)
@@ -178,6 +179,46 @@ public enum AudioLab {
         await pause(0.7)
         report.numbers["toneAfter"] = peak(all)
         report.numbers["oursAfter"] = peak(ours)
+    }
+
+    // MARK: The equaliser
+
+    /// A strip at full volume, with one band raised and then lowered around
+    /// the test tone's pitch. What comes out is compared with what the
+    /// filter's formula says it should be at 440 Hz.
+    private static func equalizer(_ c: Context, _ report: inout LabReport) async throws {
+        let ours = try c.probe(excluding: [c.tone], "ours")
+        defer { ours.stop() }
+        let session = try await SystemSessionBuilder().makeSession(c.spec(.app, gain: 1))
+        func settled() async -> Double {
+            await pause(0.7)
+            _ = peak(ours)
+            await pause(1)
+            return peak(ours)
+        }
+        let flat = await settled()
+        report.numbers["flat"] = flat
+        // The 500 Hz band is the one nearest the tone.
+        for (name, gain) in [("raised", Float(6)), ("lowered", Float(-12))] {
+            var bands = [Float](repeating: 0, count: Tone.bandCount)
+            bands[4] = gain
+            let tone = Tone(equalizerOn: true, bands: bands)
+            session.setTone(tone)
+            let measured = await settled()
+            report.numbers[name] = measured
+            report.numbers["\(name)Ratio"] = flat > 0 ? measured / flat : 0
+            report.numbers["\(name)Expected"] = Double(tone.response(at: 440, sampleRate: c.device.sampleRate))
+        }
+        // Switched off, the strip is as it was.
+        session.setTone(Tone())
+        report.numbers["flatAgain"] = await settled()
+        // Balance cannot be told apart in a reading that is the louder of
+        // the two sides; all the way to one side must at least leave the
+        // level where it was.
+        session.setTone(Tone(balance: 1))
+        report.numbers["balancedRight"] = await settled()
+        report.numbers["nanGuard"] = Double(session.health().nanGuardHits)
+        await session.stop()
     }
 
     // MARK: Boost and the limiter

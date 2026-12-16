@@ -241,8 +241,12 @@ The rules that define it:
 - **Order.** Pinned apps first under "Pinned", then "Apps"; hidden apps stay
   out of the list behind "N hidden" at the bottom. An excluded app is a row
   with no controls: "Left alone during calls" and a lock.
-- **Where things open.** The 10-band equalizer is a popover from the row's
-  equalizer button (the system output has its own on the Output row). The
+- **Where things open.** The 10-band equalizer opens from the row's
+  equalizer button (the system output has its own on the Output row). As
+  built on 2026-12-16 it opens inside the panel, under the app's row, one
+  app at a time, and not as a popover: a popover is a second window, and
+  whether the panel survives a click in one could not be tried with nobody
+  at the Mac. The owner may still prefer the popover. The
   per-app output picker is a menu from the row's output button. Pin, hide
   and exclude are on the row's right-click menu.
 - **Notices.** Trouble is a line directly under the row it concerns, with a
