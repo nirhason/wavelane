@@ -1,0 +1,5 @@
+#!/bin/sh
+# The audio service looks for drivers when it starts, so it is started
+# again. Sound stops for about a second, and comes back by itself.
+/usr/bin/killall coreaudiod || true
+exit 0

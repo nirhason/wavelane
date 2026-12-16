@@ -1,0 +1,7 @@
+#!/bin/sh
+/bin/rm -rf "/Library/Audio/Plug-Ins/HAL/WavelaneAudio.driver"
+/usr/sbin/pkgutil --forget dev.wavelane.driver.pkg >/dev/null 2>&1
+# The audio service lets go of the driver when it starts again. Sound stops
+# for about a second, and comes back by itself.
+/usr/bin/killall coreaudiod || true
+exit 0
