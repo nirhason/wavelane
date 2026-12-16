@@ -95,19 +95,29 @@ import Testing
     }
 
     @Test func theEqualiserStaysOpenWhileItsAppHasARow() {
-        #expect(ToneEditorChoice.kept("a", among: [app("a"), app("b")]) == "a")
-        #expect(ToneEditorChoice.kept(nil, among: [app("a")]) == nil)
+        #expect(ToneEditorChoice.kept("a", among: [app("a"), app("b")], outputAvailable: true) == "a")
+        #expect(ToneEditorChoice.kept(nil, among: [app("a")], outputAvailable: true) == nil)
+    }
+
+    /// The output's own equaliser is one more choice, open for as long as
+    /// the output in use can have one.
+    @Test func theOutputsEqualiserStaysOpenWhileTheOutputCanHaveOne() {
+        let output = ToneEditorChoice.output
+        #expect(ToneEditorChoice.kept(output, among: [], outputAvailable: true) == output)
+        #expect(ToneEditorChoice.kept(output, among: [app("a")], outputAvailable: false) == nil)
+        // No app can be mistaken for it.
+        #expect(ToneEditorChoice.kept(output, among: [app(output)], outputAvailable: false) == nil)
     }
 
     /// An app that went away must not come back later with its equaliser
     /// already open.
     @Test func theEqualiserClosesForGoodWhenItsAppLeaves() {
-        #expect(ToneEditorChoice.kept("a", among: [app("b")]) == nil)
-        #expect(ToneEditorChoice.kept("a", among: []) == nil)
+        #expect(ToneEditorChoice.kept("a", among: [app("b")], outputAvailable: true) == nil)
+        #expect(ToneEditorChoice.kept("a", among: [], outputAvailable: true) == nil)
     }
 
     @Test func theEqualiserClosesWhenItsAppCanNoLongerBeChanged() {
-        #expect(ToneEditorChoice.kept("a", among: [app("a", exclusion: .user)]) == nil)
-        #expect(ToneEditorChoice.kept("a", among: [app("a", controllable: false)]) == nil)
+        #expect(ToneEditorChoice.kept("a", among: [app("a", exclusion: .user)], outputAvailable: true) == nil)
+        #expect(ToneEditorChoice.kept("a", among: [app("a", controllable: false)], outputAvailable: true) == nil)
     }
 }

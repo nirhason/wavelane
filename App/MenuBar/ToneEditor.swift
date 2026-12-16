@@ -1,15 +1,22 @@
 import AudioEngine
 import SwiftUI
 
-/// One app's equaliser and balance. Opens under the app's row.
+/// An equaliser and balance: one app's, under the app's row, or the
+/// output's own, under the Output row.
 struct ToneEditor: View {
-    let app: AppState
+    /// Whose it is, for the labels: an app's name, or the output's.
+    let name: String
+    /// The tone as the engine has it.
+    let engineTone: Tone
+    /// Tells this editor's throttled changes apart from another's.
+    let key: String
     let model: MixerModel
+    /// The command that sets this tone.
+    let command: (Tone) -> EngineCommand
 
     @State private var held = HeldValue<Tone>()
 
-    private var tone: Tone { held.value ?? app.tone }
-    private var key: String { "tone:\(app.id)" }
+    private var tone: Tone { held.value ?? engineTone }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -39,7 +46,7 @@ struct ToneEditor: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .accessibilityLabel("Equalizer presets for \(app.name)")
+                .accessibilityLabel("Equalizer presets for \(name)")
             }
 
             HStack(alignment: .top, spacing: 0) {
@@ -68,7 +75,7 @@ struct ToneEditor: View {
                 Text("Balance").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 Text("L").font(.system(size: 10)).foregroundStyle(.tertiary)
                 BalanceSlider(
-                    label: "\(app.name) balance",
+                    label: "\(name) balance",
                     balance: Binding(get: { tone.balance }, set: { new in change(final: false) { $0.balance = new } }),
                     onEditingChanged: editing
                 )
@@ -78,9 +85,9 @@ struct ToneEditor: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onChange(of: app.tone) { held.engineChanged() }
+        .onChange(of: engineTone) { held.engineChanged() }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Equalizer for \(app.name)")
+        .accessibilityLabel("Equalizer for \(name)")
     }
 
     /// Moving a band is asking to hear it: the equaliser comes on.
@@ -98,9 +105,9 @@ struct ToneEditor: View {
         held.set(new)
         if final {
             model.flushThrottled()
-            model.send(.setAppTone(app.id, new))
+            model.send(command(new))
         } else {
-            model.sendThrottled(.setAppTone(app.id, new), key: key)
+            model.sendThrottled(command(new), key: key)
         }
     }
 
@@ -110,7 +117,7 @@ struct ToneEditor: View {
         } else {
             held.end()
             model.flushThrottled()
-            if let final = held.value { model.send(.setAppTone(app.id, final)) }
+            if let final = held.value { model.send(command(final)) }
         }
     }
 }
@@ -257,5 +264,30 @@ struct BalanceSlider: View {
             .help(BalanceScale.text(balance))
         }
         .frame(height: 18)
+    }
+}
+
+/// Opens an equaliser and balance. In the accent colour while either is
+/// doing something to the sound.
+struct ToneButton: View {
+    /// Whose equaliser it opens: an app's name, or "Output".
+    let name: String
+    let inUse: Bool
+    let isEditing: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "slider.vertical.3")
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: 20, height: 20)
+                .background(Color.primary.opacity(isEditing ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(inUse ? AnyShapeStyle(Clear.accent) : AnyShapeStyle(.secondary))
+        .help(inUse ? "Equalizer and balance (in use)" : "Equalizer and balance")
+        .accessibilityLabel("Equalizer and balance for \(name)")
+        .accessibilityValue(inUse ? "In use" : "Off")
     }
 }

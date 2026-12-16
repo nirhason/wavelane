@@ -23,6 +23,10 @@ struct MixerView: View {
     private var meters: MeterModel { model.meters }
     private var sections: AppSections { AppSections(snapshot.apps) }
     private var outputIsSoftware: Bool { snapshot.output.control == .software }
+    private var openEditor: String? {
+        ToneEditorChoice.kept(toneEditor, among: snapshot.apps, outputAvailable: snapshot.outputToneAvailable)
+    }
+    private var outputToneOpen: Bool { openEditor == ToneEditorChoice.output }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -35,8 +39,21 @@ struct MixerView: View {
                     meter: { [meters] in meters.reading(MeterBoard.outputKey) },
                     onSelect: { model.send(.selectDevice($0, role: .output)) },
                     onLevel: { level, final in sendLevel(.setOutputLevel(level), key: "output", final: final) },
-                    onMute: { model.send(.setOutputMuted($0)) }
+                    onMute: { model.send(.setOutputMuted($0)) },
+                    tone: snapshot.outputToneAvailable ? (
+                        inUse: !snapshot.outputTone.isFlat, isEditing: outputToneOpen,
+                        onToggle: { toneEditor = outputToneOpen ? nil : ToneEditorChoice.output }
+                    ) : nil
                 )
+                if outputToneOpen {
+                    ToneEditor(
+                        name: model.device(snapshot.output.deviceUID)?.name ?? "the output",
+                        engineTone: snapshot.outputTone, key: "tone:output", model: model,
+                        command: { .setOutputTone($0) }
+                    )
+                    // A different output has a different tone: start afresh.
+                    .id(snapshot.output.deviceUID)
+                }
                 if outputIsSoftware { outputNotice }
                 EndpointRow(
                     title: "Input", isInput: true,
@@ -81,7 +98,7 @@ struct MixerView: View {
         .padding(Glass.contentPadding)
         .frame(width: Glass.panelWidth)
         .onAppear { if toneEditor == nil { toneEditor = equalizerOpenFor } }
-        .onChange(of: ToneEditorChoice.kept(toneEditor, among: snapshot.apps)) { _, kept in toneEditor = kept }
+        .onChange(of: openEditor) { _, kept in toneEditor = kept }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeightChange($0) }
     }
 
@@ -135,11 +152,16 @@ struct MixerView: View {
 
     /// An app's row and, when asked for, its equaliser under it.
     @ViewBuilder private func appRow(_ app: AppState) -> some View {
-        let open = ToneEditorChoice.kept(toneEditor, among: [app]) != nil
+        let open = openEditor == app.id
         AppRow(app: app, model: model, meters: meters, isEditingTone: open) {
             toneEditor = toneEditor == app.id ? nil : app.id
         }
-        if open { ToneEditor(app: app, model: model) }
+        if open {
+            ToneEditor(
+                name: app.name, engineTone: app.tone, key: "tone:\(app.id)", model: model,
+                command: { .setAppTone(app.id, $0) }
+            )
+        }
     }
 
     private static let listEnd = "list-end"

@@ -45,13 +45,20 @@ enum BandScale {
     }
 }
 
-/// Which app's equaliser is open under its row.
+/// Which equaliser is open: one app's, under its row, or the output's own.
 enum ToneEditorChoice {
+    /// The choice that stands for the output's own equaliser. No bundle
+    /// identifier has a space in it.
+    static let output = "the output"
+
     /// The choice, as long as that app still has a row that can be
     /// changed. An app that leaves the list takes the choice with it, so
     /// that it does not come back later with its equaliser already open.
-    static func kept(_ id: String?, among apps: [AppState]) -> String? {
-        guard let id, let app = apps.first(where: { $0.id == id }) else { return nil }
+    /// The output's own stays for as long as the output can have one.
+    static func kept(_ id: String?, among apps: [AppState], outputAvailable: Bool) -> String? {
+        guard let id else { return nil }
+        if id == output { return outputAvailable ? id : nil }
+        guard let app = apps.first(where: { $0.id == id }) else { return nil }
         return app.exclusion == nil && app.isControllable ? id : nil
     }
 }

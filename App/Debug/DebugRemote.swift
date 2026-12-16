@@ -18,6 +18,8 @@ import SwiftUI
 ///     leave-safe-mode
 ///     eq <app id> [ten gains in dB, comma separated]   none turns it off, "reset" forgets them
 ///     balance <app id> <-1...1>
+///     output-eq [ten gains in dB]         the same for the output in use; none turns it off, "reset" forgets them
+///     output-balance <-1...1>
 ///     output <app id> [device uid]        send an app to an output, or back
 ///     save-profile <name> / apply-profile <name> / delete-profile <name>
 ///     prefer <uid>|<uid>|…        the order of preferred outputs
@@ -65,6 +67,19 @@ final class DebugRemote {
         case "apply-profile": model.send(.applyProfile(String(line.dropFirst("apply-profile ".count))))
         case "delete-profile": model.send(.deleteProfile(String(line.dropFirst("delete-profile ".count))))
         case "prefer": model.send(.setOutputPriority(line.dropFirst("prefer".count).split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }))
+        case "output-eq" where id == "reset":
+            model.send(.setOutputTone(Tone()))
+        case "output-eq":
+            // The word after the command is the list here, not an app.
+            let bands = id.split(separator: ",").compactMap { Float($0.trimmingCharacters(in: .whitespaces)) }
+            var tone = model.snapshot.outputTone
+            tone.equalizerOn = !bands.isEmpty
+            if !bands.isEmpty { tone.bands = Tone(bands: bands).bands }
+            model.send(.setOutputTone(tone))
+        case "output-balance":
+            var tone = model.snapshot.outputTone
+            tone.balance = Float(id) ?? 0
+            model.send(.setOutputTone(tone))
         case "eq" where value == "reset":
             // Forgets the bands and the balance altogether.
             model.send(.setAppTone(id, Tone()))
@@ -102,6 +117,7 @@ final class DebugRemote {
             "output: \(model.device(snapshot.output.deviceUID)?.name ?? "none") level \(snapshot.output.level) muted \(snapshot.output.muted) control \(snapshot.output.control) software volume \(snapshot.softwareVolumeStatus)",
             "panel open: \(controller.panelFrame != nil)",
             "safe mode: \(snapshot.safeMode)",
+            "output tone: \(snapshot.outputToneAvailable ? "available" : "unavailable") \(snapshot.outputTone.isFlat ? "flat" : "\(snapshot.outputTone.applied.bands) balance \(snapshot.outputTone.balance)")\(snapshot.outputTone != Tone() && snapshot.outputTone.isFlat ? " (remembered, off)" : "")",
             "profiles: \(snapshot.profiles), active \(snapshot.activeProfile ?? "none"), preferred outputs \(snapshot.outputPriority)",
         ]
         for app in snapshot.apps {
