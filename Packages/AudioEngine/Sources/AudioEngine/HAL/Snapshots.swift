@@ -38,6 +38,8 @@ public struct DeviceInfo: Sendable, Equatable, Identifiable {
     public let outputChannels: Int
     public let inputChannels: Int
     public let sampleRate: Double
+    /// The sample rates the device can be set to, lowest first.
+    public let sampleRates: [Double]
     /// True only when the device exposes a volume control we can set.
     public let hasHardwareOutputVolume: Bool
     public let hasHardwareInputVolume: Bool
@@ -46,8 +48,10 @@ public struct DeviceInfo: Sendable, Equatable, Identifiable {
     public init(
         uid: DeviceUID, name: String, transport: Transport,
         outputChannels: Int, inputChannels: Int, sampleRate: Double,
-        hasHardwareOutputVolume: Bool, hasHardwareInputVolume: Bool, isAlive: Bool
+        hasHardwareOutputVolume: Bool, hasHardwareInputVolume: Bool, isAlive: Bool,
+        sampleRates: [Double] = []
     ) {
+        self.sampleRates = sampleRates
         self.uid = uid
         self.name = name
         self.transport = transport

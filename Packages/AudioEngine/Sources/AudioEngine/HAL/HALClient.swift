@@ -22,5 +22,7 @@ public protocol HALClient: Sendable {
     func setDefaultDevice(_ uid: DeviceUID, role: DeviceRole) throws
     func setHardwareLevel(_ level: Float, deviceUID: DeviceUID, scope: VolumeScope) throws
     func setHardwareMuted(_ muted: Bool, deviceUID: DeviceUID, scope: VolumeScope) throws
+    /// The device takes the rate in its own time; an event tells when it has.
+    func setSampleRate(_ rate: Double, deviceUID: DeviceUID) throws
     func events() -> AsyncStream<HALEvent>
 }

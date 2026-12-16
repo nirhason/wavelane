@@ -135,8 +135,18 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             sampleRate: rate,
             hasHardwareOutputVolume: volumeElements(id, scope: kAudioObjectPropertyScopeOutput) != nil,
             hasHardwareInputVolume: volumeElements(id, scope: kAudioObjectPropertyScopeInput) != nil,
-            isAlive: alive != 0
+            isAlive: alive != 0,
+            sampleRates: sampleRates(id)
         )
+    }
+
+    private static func sampleRates(_ id: AudioObjectID) -> [Double] {
+        let ranges = (try? AudioObject.getArray(
+            id, AudioObject.address(kAudioDevicePropertyAvailableNominalSampleRates), of: AudioValueRange.self
+        )) ?? []
+        return SampleRates.offered(in: ranges.compactMap {
+            $0.mMinimum <= $0.mMaximum ? $0.mMinimum...$0.mMaximum : nil
+        })
     }
 
     /// Nil when there is no such device; throws when the system gave no
@@ -223,6 +233,12 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         let id = try Self.resolve(deviceUID)
         try AudioObject.set(
             id, AudioObject.address(kAudioDevicePropertyMute, scope: Self.scope(scope)), UInt32(muted ? 1 : 0)
+        )
+    }
+
+    public func setSampleRate(_ rate: Double, deviceUID: DeviceUID) throws {
+        try AudioObject.set(
+            try Self.resolve(deviceUID), AudioObject.address(kAudioDevicePropertyNominalSampleRate), Float64(rate)
         )
     }
 
@@ -334,6 +350,7 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             (kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeOutput),
             (kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeInput),
         ]
+        var followed: Set<AudioObjectID> = []
         for (selector, scope) in defaults {
             guard let id = try? AudioObject.get(
                 AudioObject.system, AudioObject.address(selector), default: AudioObjectID(kAudioObjectUnknown)
@@ -357,7 +374,23 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             listen(id, AudioObject.address(kAudioDevicePropertyMute, scope: scope), into: &deviceListeners) {
                 [weak self] in self?.continuation?.yield(.levelsChanged)
             }
+            followed.insert(id)
         }
+        // A session may play to any output, and runs at that output's rate.
+        let devices = (try? AudioObject.getArray(
+            AudioObject.system, AudioObject.address(kAudioHardwarePropertyDevices), of: AudioObjectID.self
+        )) ?? []
+        for id in devices where !followed.contains(id) && Self.isSomeoneElses(id) {
+            listen(id, AudioObject.address(kAudioDevicePropertyNominalSampleRate), into: &deviceListeners) {
+                [weak self] in self?.continuation?.yield(.topologyChanged)
+            }
+        }
+    }
+
+    /// Not one of the private devices our own sessions run on.
+    private static func isSomeoneElses(_ id: AudioObjectID) -> Bool {
+        guard let uid = try? AudioObject.getString(id, AudioObject.address(kAudioDevicePropertyDeviceUID)) else { return false }
+        return !uid.hasPrefix(SessionNaming.prefix)
     }
 
     private func listen(

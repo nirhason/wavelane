@@ -306,6 +306,17 @@ final class FakeHAL: HALClient, @unchecked Sendable {
         }
     }
 
+    struct RateCall: Equatable { let rate: Double; let uid: DeviceUID }
+    var rateCalls: [RateCall] { lock.withLock { rateLog } }
+    private var rateLog: [RateCall] = []
+
+    func setSampleRate(_ rate: Double, deviceUID: DeviceUID) throws {
+        lock.withLock {
+            rateLog.append(RateCall(rate: rate, uid: deviceUID))
+            devices = devices.map { $0.uid == deviceUID ? $0.at(rate) : $0 }
+        }
+    }
+
     /// Devices with a volume and no mute switch.
     func simulateNoMute(_ uids: Set<DeviceUID>) { lock.withLock { withoutMute = uids } }
     private var withoutMute: Set<DeviceUID> = []
@@ -366,5 +377,16 @@ final class FakeProbe: @unchecked Sendable {
         }
         if hang { try? await Task.sleep(for: .seconds(3600)) }
         return result
+    }
+}
+
+extension DeviceInfo {
+    /// The same device working at another rate.
+    func at(_ rate: Double, offering rates: [Double]? = nil) -> DeviceInfo {
+        DeviceInfo(
+            uid: uid, name: name, transport: transport, outputChannels: outputChannels, inputChannels: inputChannels,
+            sampleRate: rate, hasHardwareOutputVolume: hasHardwareOutputVolume,
+            hasHardwareInputVolume: hasHardwareInputVolume, isAlive: isAlive, sampleRates: rates ?? sampleRates
+        )
     }
 }

@@ -15,9 +15,11 @@ final class SampleEngine: @unchecked Sendable {
     init(safeMode: Bool = false) {
         let devices = [
             DeviceInfo(uid: "speakers", name: "Mac mini Speakers", transport: .builtIn, outputChannels: 2, inputChannels: 0,
-                       sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true),
+                       sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true,
+                       sampleRates: [44_100, 48_000, 88_200, 96_000]),
             DeviceInfo(uid: "dell", name: "DELL U2723QE", transport: .displayPort, outputChannels: 2, inputChannels: 0,
-                       sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true),
+                       sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true,
+                       sampleRates: [32_000, 44_100, 48_000]),
             DeviceInfo(uid: "max", name: "AirPods Max", transport: .bluetooth, outputChannels: 2, inputChannels: 0,
                        sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true),
             DeviceInfo(uid: "headphones", name: "WH-1000XM5", transport: .bluetooth, outputChannels: 2, inputChannels: 0,
@@ -115,6 +117,8 @@ final class SampleEngine: @unchecked Sendable {
                     $0.muted = false
                 }
             case let .toggleMute(uid): changeOutput(uid) { $0.muted.toggle() }
+            case let .setSampleRate(rate, uid):
+                snapshot.devices = snapshot.devices.map { $0.uid == uid ? $0.at(rate) : $0 }
             case let .setInputLevel(level): snapshot.input.level = min(1, max(0, level))
             case let .setInputMuted(muted): snapshot.input.muted = muted
             case let .setAppVolume(id, volume):
@@ -180,6 +184,16 @@ final class SampleEngine: @unchecked Sendable {
             levels[MeterBoard.outputKey] = MeterLevel(peak: output.muted ? 0 : loudest * output.level)
         }
         return levels
+    }
+}
+
+extension DeviceInfo {
+    fileprivate func at(_ rate: Double) -> DeviceInfo {
+        DeviceInfo(
+            uid: uid, name: name, transport: transport, outputChannels: outputChannels, inputChannels: inputChannels,
+            sampleRate: rate, hasHardwareOutputVolume: hasHardwareOutputVolume,
+            hasHardwareInputVolume: hasHardwareInputVolume, isAlive: isAlive, sampleRates: sampleRates
+        )
     }
 }
 #endif

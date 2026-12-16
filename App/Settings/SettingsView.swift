@@ -164,6 +164,7 @@ private struct OutputsPage: View {
                         symbol(item)
                         Text(item.name)
                         Spacer()
+                        if let device = item.device { SampleRateMenu(device: device, model: model) }
                         Button("Add") { send(list.adding(item.uid)) }
                             .accessibilityLabel("Add \(item.name) to the preferred outputs")
                             .help("Add to the preferred outputs")
@@ -178,6 +179,7 @@ private struct OutputsPage: View {
                     Image(systemName: Symbols.input(device.transport)).frame(width: 24, height: 22)
                     Text(device.name)
                     Spacer()
+                    SampleRateMenu(device: device, model: model)
                     VisibilityButton(name: device.name, uid: device.uid, hidden: model.hiddenDevices)
                 }
             }
@@ -195,6 +197,7 @@ private struct OutputsPage: View {
             symbol(item)
             Text(item.name).foregroundStyle(item.device == nil ? .secondary : .primary)
             Spacer()
+            if let device = item.device { SampleRateMenu(device: device, model: model) }
             Button("Remove \(item.name)", systemImage: "minus.circle") { send(list.removing(item.uid)) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
@@ -223,6 +226,32 @@ private struct OutputsPage: View {
             OutputSymbol(kind: device.outputKind, isBluetooth: device.transport == .bluetooth)
         } else {
             Image(systemName: "questionmark.circle").foregroundStyle(.secondary).frame(width: 24, height: 22)
+        }
+    }
+}
+
+/// The device's sample rate: a choice where it offers one, and plain text
+/// where it does not.
+private struct SampleRateMenu: View {
+    let device: DeviceInfo
+    let model: MixerModel
+
+    var body: some View {
+        if device.sampleRates.count > 1 {
+            Picker("Sample rate of \(device.name)", selection: Binding(
+                get: { device.sampleRate },
+                set: { model.send(.setSampleRate($0, of: device.uid)) }
+            )) {
+                // The rate in use is always listed, or the choice would look empty.
+                ForEach(Set(device.sampleRates + [device.sampleRate]).sorted(), id: \.self) { rate in
+                    Text(SampleRates.text(rate)).tag(rate)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .help("Sample rate. 48 kHz suits most sound; 44.1 kHz is the rate of most music.")
+        } else if device.sampleRate >= 1 {
+            Text(SampleRates.text(device.sampleRate)).foregroundStyle(.secondary).help("This device has one sample rate")
         }
     }
 }

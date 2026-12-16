@@ -108,6 +108,8 @@ public enum EngineCommand: Sendable, Equatable {
     /// The same two for any output, in use or not.
     case stepVolume(of: DeviceUID, Int, fine: Bool)
     case toggleMute(of: DeviceUID)
+    /// Has the device work at this sample rate, one of those it offers.
+    case setSampleRate(Double, of: DeviceUID)
     case setInputLevel(Float)
     case setInputMuted(Bool)
     case requestCapturePermission
@@ -519,6 +521,16 @@ public actor Engine {
         case let .toggleMute(uid):
             refreshLevels(of: uid)
             await toggleMute(of: uid)
+        case let .setSampleRate(rate, uid):
+            guard let device = halState.device(uid), device.sampleRates.contains(rate), device.sampleRate != rate else { break }
+            Log.engine.notice("sample rate of \(Log.tag(uid)): \(rate)")
+            do {
+                try hal.setSampleRate(rate, deviceUID: uid)
+            } catch {
+                Log.engine.error("could not set the sample rate of \(Log.tag(uid)): \(Log.describe(error))")
+            }
+            refreshHAL()
+            await replan()
         case let .setInputLevel(level):
             guard level.isFinite, let device = halState.device(halState.defaultInput),
                   device.hasHardwareInputVolume else { break }
