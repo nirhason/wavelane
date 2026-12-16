@@ -93,7 +93,7 @@ actor Reconciler {
     @discardableResult
     func rebuild(identity: String) async -> BuildFailure? {
         guard let spec = wanted[identity] else { return nil }
-        Log.sessions.notice("rebuilding \(Log.name(ofSession: identity), privacy: .public)")
+        Log.sessions.notice("rebuilding \(Log.name(ofSession: identity))")
         let old = live[identity]
         let failure = await build(spec, replacing: old != nil)
         if failure == nil {
@@ -106,13 +106,13 @@ actor Reconciler {
         syncLive()
         if let old {
             await old.stop()
-            Log.sessions.notice("stopped \(Log.name(ofSession: identity), privacy: .public)")
+            Log.sessions.notice("stopped \(Log.name(ofSession: identity))")
         }
         return failure
     }
 
     func quarantine(identity: String, reason: String) async {
-        Log.sessions.error("quarantined \(Log.name(ofSession: identity), privacy: .public): \(reason, privacy: .public)")
+        Log.sessions.error("quarantined \(Log.name(ofSession: identity)): \(reason)")
         await stopSession(identity)
         quarantined[identity] = reason
     }
@@ -190,7 +190,7 @@ actor Reconciler {
         // An output takes an app back before the app's strip goes quiet.
         syncLive()
         await session.stop()
-        Log.sessions.notice("stopped \(Log.name(ofSession: identity), privacy: .public)")
+        Log.sessions.notice("stopped \(Log.name(ofSession: identity))")
     }
 
     /// `replacing`: the identity is running and the new session takes its place.
@@ -202,7 +202,7 @@ actor Reconciler {
             if !replacing { order.append(identity) }
             failures[identity] = nil
             nextAttempt[identity] = nil
-            Log.sessions.notice("started \(Log.name(ofSession: identity), privacy: .public) at gain \(spec.gain)")
+            Log.sessions.notice("started \(Log.name(ofSession: identity)) at gain \(spec.gain)")
             return nil
         } catch {
             let moment = now()
@@ -215,7 +215,7 @@ actor Reconciler {
             } else {
                 nextAttempt[identity] = moment.advanced(by: Self.retryDelays[min(recent.count, Self.retryDelays.count) - 1])
             }
-            Log.sessions.error("could not start \(Log.name(ofSession: identity), privacy: .public) (failure \(recent.count) in the last minute): \(Log.describe(error), privacy: .public)")
+            Log.sessions.error("could not start \(Log.name(ofSession: identity)) (failure \(recent.count) in the last minute): \(Log.describe(error))")
             return BuildFailure(identity: identity, error: error)
         }
     }

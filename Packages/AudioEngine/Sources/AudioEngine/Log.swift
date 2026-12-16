@@ -3,7 +3,7 @@ import Foundation
 import os
 
 /// The app's own record of what the control plane did and why, in the
-/// system log. Events only: never audio, never what is playing.
+/// system log and in a file (`LogFile`). Events only: never audio, never what is playing.
 ///
 /// Ordinary lines are written as notices, not info: macOS keeps info lines
 /// in memory only and drops them within hours, so a run could not be read
@@ -25,9 +25,9 @@ import os
 /// `log show --last 1h --predicate 'subsystem == "<bundle id>"'`
 enum Log {
     static let subsystem = Bundle.main.bundleIdentifier ?? "AudioEngine"
-    static let engine = Logger(subsystem: subsystem, category: "engine")
-    static let sessions = Logger(subsystem: subsystem, category: "sessions")
-    static let watchdog = Logger(subsystem: subsystem, category: "watchdog")
+    static let engine = LogChannel(category: "engine")
+    static let sessions = LogChannel(category: "sessions")
+    static let watchdog = LogChannel(category: "watchdog")
 
     /// The key this run's tags depend on. Never stored, never logged.
     static let runKey = SymmetricKey(size: .bits256)

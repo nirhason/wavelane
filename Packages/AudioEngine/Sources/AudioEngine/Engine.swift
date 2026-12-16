@@ -285,7 +285,7 @@ public actor Engine {
             self.config = self.store.load()
             self.refreshHAL()
             if self.safeMode { Log.engine.error("starting in Safe Mode: no sound is touched") }
-            Log.engine.notice("started: core ABI \(sc_core_abi_version()), \(self.halState.devices.count) devices, output \(self.halState.defaultOutput.map { Log.tag($0) } ?? "none", privacy: .public)")
+            Log.engine.notice("started: core ABI \(sc_core_abi_version()), \(self.halState.devices.count) devices, output \(self.halState.defaultOutput.map { Log.tag($0) } ?? "none")")
             await self.replan()
             await self.publish()
         }
@@ -326,7 +326,7 @@ public actor Engine {
             let observed = await self.watchdog.tick()
             if self.ticks % Self.ticksPerHealthLine == 0 {
                 for (identity, health) in observed {
-                    Log.engine.notice("health \(Log.name(ofSession: identity), privacy: .public): callbacks \(health.callbacks), peak \(health.inputPeak), NaN guard \(health.nanGuardHits), gaps \(health.gaps)")
+                    Log.engine.notice("health \(Log.name(ofSession: identity)): callbacks \(health.callbacks), peak \(health.inputPeak), NaN guard \(health.nanGuardHits), gaps \(health.gaps)")
                 }
             }
             // A session that had to be rebuilt may be one whose permission
@@ -397,7 +397,7 @@ public actor Engine {
                 Log.engine.error("the audio service restarted")
             } else if events.contains(.topologyChanged) {
                 let output = self.halState.defaultOutput.map { Log.tag($0) } ?? "none"
-                Log.engine.notice("devices changed: \(self.halState.devices.count) devices, system output \(output, privacy: .public)")
+                Log.engine.notice("devices changed: \(self.halState.devices.count) devices, system output \(output)")
             }
             if restarted || events.contains(.topologyChanged) || events.contains(.processesChanged) {
                 await self.replan()
@@ -411,7 +411,7 @@ public actor Engine {
     private func perform(_ command: EngineCommand) async {
         switch command {
         case let .selectDevice(uid, role):
-            Log.engine.notice("select \(String(describing: role), privacy: .public): \(Log.tag(uid), privacy: .public)")
+            Log.engine.notice("select \(String(describing: role)): \(Log.tag(uid))")
             try? hal.setDefaultDevice(uid, role: role)
             refreshHAL()
             await replan()
@@ -473,7 +473,7 @@ public actor Engine {
             let byDefault = ExclusionPolicy.defaultReason(forBundleID: id) != nil
             await updateApp(id) { $0.excluded = excluded == byDefault ? nil : excluded }
         case let .setAppOutput(id, uid):
-            Log.engine.notice("app output: \(uid.map { Log.tag($0) } ?? "its own", privacy: .public)")
+            Log.engine.notice("app output: \(uid.map { Log.tag($0) } ?? "its own")")
             await updateApp(id) { $0.outputDeviceUID = uid?.isEmpty == false ? uid : nil }
         case let .retryApp(id):
             await retry { $0.kind == .app && $0.appID == id }
@@ -694,7 +694,7 @@ public actor Engine {
                     self.probeRetryDelay = Self.firstProbeRetry
                 }
             }
-            Log.engine.notice("permission probe: \(verdict.map { "\($0)" } ?? "inconclusive", privacy: .public); permission is now \(String(describing: self.permission), privacy: .public)")
+            Log.engine.notice("permission probe: \(verdict.map { "\($0)" } ?? "inconclusive"); permission is now \(String(describing: self.permission))")
             await self.replan()
             await self.publish()
         }
@@ -721,7 +721,7 @@ public actor Engine {
             outputsBefore: Self.outputs(of: halState), outputsNow: Self.outputs(of: fresh),
             defaultBefore: halState.defaultOutput, defaultNow: fresh.defaultOutput
         ) {
-            Log.engine.notice("preferred output: switching to \(Log.tag(preferred), privacy: .public)")
+            Log.engine.notice("preferred output: switching to \(Log.tag(preferred))")
             try? hal.setDefaultDevice(preferred, role: .output)
             fresh = (try? hal.snapshot()) ?? fresh
         }

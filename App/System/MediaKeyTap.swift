@@ -1,4 +1,4 @@
-import os
+import AudioEngine
 import AppKit
 import CoreGraphics
 
@@ -23,7 +23,7 @@ final class MediaKeyTap {
         self.handle = handle
     }
 
-    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MenuBarApp", category: "keys")
+    private static let log = LogChannel(category: "keys")
 
     /// The tap exists and the system has it enabled.
     var isActive: Bool {
