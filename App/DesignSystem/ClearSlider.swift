@@ -15,6 +15,8 @@ struct TrackSlider<Content: View>: View {
     /// How far inside the ends the travel stops (a thumb's radius).
     var inset: CGFloat = 0
     var step = 0.02
+    /// Where a double-click puts the slider; nil where it does nothing.
+    var resetPosition: Double?
     /// True when a change begins, false when it is over (the mouse was let
     /// go, or a key press has been applied).
     var onEditingChanged: (Bool) -> Void = { _ in }
@@ -22,6 +24,10 @@ struct TrackSlider<Content: View>: View {
 
     @State private var dragging = false
     @State private var hovering = false
+    @State private var presses = DoublePress()
+    /// From the second press of a double-click until it is let go: the
+    /// slider is where it was reset to, not under the pointer.
+    @State private var wasReset = false
     @FocusState private var focused: Bool
     @Environment(\.isEnabled) private var isEnabled
 
@@ -67,14 +73,21 @@ struct TrackSlider<Content: View>: View {
         DragGesture(minimumDistance: 0)
             .onChanged { gesture in
                 let length = size.width - inset * 2
-                guard length > 0 else { return }
+                guard length > 0, !wasReset else { return }
                 if !dragging {
                     dragging = true
                     onEditingChanged(true)
+                    if presses.began(at: gesture.startLocation, time: gesture.time), let resetPosition {
+                        wasReset = true
+                        position = resetPosition
+                        return
+                    }
                 }
                 position = min(1, max(0, (gesture.location.x - inset) / length))
             }
-            .onEnded { _ in
+            .onEnded { gesture in
+                presses.ended(movedBy: hypot(gesture.translation.width, gesture.translation.height))
+                wasReset = false
                 guard dragging else { return }
                 dragging = false
                 onEditingChanged(false)
@@ -100,6 +113,7 @@ struct ClearSlider: View {
     /// Where boost begins along the track, for sliders that go past 100%.
     var boostFrom: Double?
     var muted = false
+    var resetPosition: Double?
     var meter: () -> MeterReading = { .silent }
     var onEditingChanged: (Bool) -> Void = { _ in }
 
@@ -108,7 +122,7 @@ struct ClearSlider: View {
     var body: some View {
         TrackSlider(
             label: label, valueText: valueText, position: $position, inset: thumb / 2,
-            onEditingChanged: onEditingChanged
+            resetPosition: resetPosition, onEditingChanged: onEditingChanged
         ) { interaction, size in
             let travel = max(0, size.width - thumb)
             let x = thumb / 2 + travel * position

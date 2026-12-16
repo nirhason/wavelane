@@ -1,6 +1,14 @@
 import AudioEngine
 import CoreGraphics
 
+extension Tone {
+    /// Whether the panel marks it as on: the equaliser is switched on, level
+    /// or not, or the balance is off the middle. The engine's `isFlat` says
+    /// whether there is anything to hear; a switch that was turned on and a
+    /// mark that stays off would contradict each other.
+    var isSwitchedOn: Bool { equalizerOn || balance != 0 }
+}
+
 /// A band's slider: up is louder, the middle is no change.
 enum BandScale {
     /// Closer to no change than this, in dB, is no change: the middle is

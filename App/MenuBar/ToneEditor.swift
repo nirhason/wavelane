@@ -4,6 +4,8 @@ import SwiftUI
 /// An equaliser and balance: one app's, under the app's row, or the
 /// output's own, under the Output row.
 struct ToneEditor: View {
+    static let height: CGFloat = 212
+
     /// Whose it is, for the labels: an app's name, or the output's.
     let name: String
     /// The tone as the engine has it.
@@ -19,18 +21,11 @@ struct ToneEditor: View {
     private var tone: Tone { held.value ?? engineTone }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
-                Toggle(isOn: Binding(
-                    get: { tone.equalizerOn },
-                    set: { on in change(final: true) { $0.equalizerOn = on } }
-                )) {
-                    Text("Equalizer").font(.system(size: 11, weight: .semibold))
-                }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
+                Text("Equalizer").font(.system(size: 12.5, weight: .semibold))
                 Spacer()
-                Menu {
+                Menu(TonePresets.name(matching: tone) ?? (tone.equalizerOn ? "Custom" : "Presets")) {
                     ForEach(TonePresets.all, id: \.name) { preset in
                         Button(preset.name) {
                             change(final: true) {
@@ -40,16 +35,33 @@ struct ToneEditor: View {
                             }
                         }
                     }
-                } label: {
-                    Text(TonePresets.name(matching: tone) ?? (tone.equalizerOn ? "Custom" : "Presets"))
-                        .font(.system(size: 11))
                 }
-                .menuStyle(.borderlessButton)
+                .controlSize(.small)
                 .fixedSize()
                 .accessibilityLabel("Equalizer presets for \(name)")
+                Toggle("Equalizer on", isOn: Binding(
+                    get: { tone.equalizerOn },
+                    set: { on in change(final: true) { $0.equalizerOn = on } }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+                // Named outright: a tint of `accentColor` comes out as the default blue.
+                .tint(Color(nsColor: .controlAccentColor))
             }
 
             HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .trailing) {
+                    Text("+12")
+                    Spacer()
+                    Text("0")
+                    Spacer()
+                    Text("−12")
+                }
+                .font(.system(size: 8, weight: .medium).monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .frame(width: 18, height: BandSlider.height)
+                .accessibilityHidden(true)
                 BandSlider(
                     label: "Preamp", caption: "Pre",
                     decibels: Binding(get: { tone.preamp }, set: { new in drag { $0.preamp = new } }),
@@ -57,7 +69,7 @@ struct ToneEditor: View {
                 )
                 Rectangle()
                     .fill(Color.primary.opacity(0.1))
-                    .frame(width: 1, height: 70)
+                    .frame(width: 1, height: BandSlider.height)
                     .padding(.horizontal, 3)
                 ForEach(0..<Tone.bandCount, id: \.self) { band in
                     BandSlider(
@@ -82,9 +94,9 @@ struct ToneEditor: View {
                 Text("R").font(.system(size: 10)).foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(12)
+        .frame(height: Self.height)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onChange(of: engineTone) { held.engineChanged() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Equalizer for \(name)")
@@ -131,9 +143,12 @@ struct BandSlider: View {
 
     @State private var dragging = false
     @State private var hovering = false
+    @State private var presses = DoublePress()
+    @State private var wasReset = false
     @FocusState private var focused: Bool
     private let thumb: CGFloat = 12
-    private let height: CGFloat = 70
+    static let height: CGFloat = 104
+    private let height = Self.height
 
     private var showsValue: Bool { dragging || hovering || focused }
 
@@ -176,13 +191,22 @@ struct BandSlider: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { gesture in
+                            guard !wasReset else { return }
                             if !dragging {
                                 dragging = true
                                 onEditingChanged(true)
+                                // A double-click puts the band back in the middle.
+                                if presses.began(at: gesture.startLocation, time: gesture.time) {
+                                    wasReset = true
+                                    decibels = 0
+                                    return
+                                }
                             }
                             decibels = BandScale.decibels(atY: gesture.location.y, height: height, inset: thumb / 2)
                         }
-                        .onEnded { _ in
+                        .onEnded { gesture in
+                            presses.ended(movedBy: hypot(gesture.translation.width, gesture.translation.height))
+                            wasReset = false
                             guard dragging else { return }
                             dragging = false
                             onEditingChanged(false)
@@ -235,7 +259,7 @@ struct BalanceSlider: View {
                 get: { BalanceScale.position(of: balance) },
                 set: { balance = BalanceScale.balance(at: $0) }
             ),
-            inset: thumb / 2, onEditingChanged: onEditingChanged
+            inset: thumb / 2, resetPosition: 0.5, onEditingChanged: onEditingChanged
         ) { interaction, size in
             let travel = max(0, size.width - thumb)
             let x = thumb / 2 + travel * BalanceScale.position(of: balance)
@@ -267,8 +291,8 @@ struct BalanceSlider: View {
     }
 }
 
-/// Opens an equaliser and balance. In the accent colour while either is
-/// doing something to the sound.
+/// Opens an equaliser and balance. In the accent colour on a tint of it
+/// while either is switched on, and pale while neither is.
 struct ToneButton: View {
     /// Whose equaliser it opens: an app's name, or "Output".
     let name: String
@@ -279,15 +303,18 @@ struct ToneButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "slider.vertical.3")
-                .font(.system(size: 11, weight: .medium))
-                .frame(width: 20, height: 20)
-                .background(Color.primary.opacity(isEditing ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 5))
+                .font(.system(size: 11, weight: inUse ? .bold : .medium))
+                .frame(width: 24, height: 22)
+                .background(
+                    inUse ? AnyShapeStyle(Clear.accent.opacity(0.22)) : AnyShapeStyle(Color.primary.opacity(isEditing ? 0.1 : 0)),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .foregroundStyle(inUse ? AnyShapeStyle(Clear.accent) : AnyShapeStyle(.secondary))
-        .help(inUse ? "Equalizer and balance (in use)" : "Equalizer and balance")
+        .help(inUse ? "Equalizer and balance: on" : "Equalizer and balance: off")
         .accessibilityLabel("Equalizer and balance for \(name)")
-        .accessibilityValue(inUse ? "In use" : "Off")
+        .accessibilityValue(inUse ? "On" : "Off")
     }
 }

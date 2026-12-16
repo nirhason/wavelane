@@ -239,17 +239,18 @@ The rules that define it:
   never as glass of their own. The only other glass is a real button that
   needs attention ("Try Again"). With Reduce Transparency the sheet becomes
   the window background colour with a hairline border.
-- **Size and spacing.** Panel 400 points wide, 16 of padding. A system row is
+- **Size and spacing.** Panel 430 points wide (400 until 2026-12-16; the
+  larger icons and the output button needed the room), 16 of padding. A system row is
   a caption line and a slider line, 5 apart; system rows are 12 apart. An app
-  row is one line, 24 high, 9 apart. Sections are separated by a divider with
+  row is one line, 34 high, 3 apart. Sections are separated by a divider with
   12 above and below.
 - **Type.** The system font throughout, no second typeface. Section and row
   captions 11 semibold in the secondary colour; device names 12; app names
   12.5; notices 11. Numbers use monospaced digits.
 - **Colour.** The user's own system accent colour for slider fills and for
   anything switched on (an equalizer in use, an app sent to its own output).
-  Orange only for boost above 100%, yellow only for a warning, red only for a
-  meter near clipping. Everything else is the system's primary, secondary
+  Orange only for boost above 100%, yellow only for a warning, red for
+  anything muted and for a meter near clipping. Everything else is the system's primary, secondary
   and tertiary text colours. The panel has no brand colour; blue belongs to
   the icon alone.
 - **Sliders.** A 4-point track and a 16-point round white thumb. The value
@@ -264,20 +265,39 @@ The rules that define it:
   turning red near the top. Present, never loud.
 - **Rows.** System rows: Output, Input, Sound Effects, each with a device
   menu on the caption line and a mute button left of the slider. App rows:
-  icon (22), name, mute, slider, equalizer button, output button. The output
+  icon (28) with a pin on its top left corner, name, mute, slider, equalizer
+  button, output button. The output
   button shows the symbol of the device the app plays through, in the accent
   colour when the app has an output of its own.
+- **States that must be seen at a glance** (asked for by the owner,
+  2026-12-16). Muted: the speaker is red on a red tint. Equalizer switched
+  on, or balance off the middle: its button is in the accent colour on a tint
+  of it, even while every band is level, so that the mark never contradicts
+  the switch. Double-click returns an app's slider to 100%, and a band or the
+  balance to the middle; the output's own slider has no such place.
+- **Pins.** The pin is always on the icon: grey, and in the accent colour once
+  pinned. A pinned app stays at the top whether or not it is open, dimmed
+  while it is closed, and lights up the moment it opens. "Add Application…"
+  in the footer shows every app on the Mac in place of the mixer, with a
+  search field; a click pins one, open or not. An app that is not pinned
+  still appears only once it plays.
+- **Outputs that cannot carry an app's sound yet** (those with inputs of their
+  own) are in the output menu, greyed and marked, not left out.
 - **Order.** Pinned apps first under "Pinned", then "Apps"; hidden apps stay
   out of the list behind "N hidden" at the bottom. An excluded app is a row
   with no controls: "Left alone during calls" and a lock.
 - **Where things open.** The 10-band equalizer opens from the row's
-  equalizer button (the system output has its own on the Output row). As
-  built on 2026-12-16 it opens inside the panel, under the app's row, one
-  app at a time, and not as a popover: a popover is a second window, and
-  whether the panel survives a click in one could not be tried with nobody
-  at the Mac. The owner may still prefer the popover. The
-  per-app output picker is a menu from the row's output button. Pin, hide
-  and exclude are on the row's right-click menu.
+  equalizer button (the system output has its own on the Output row). It opens
+  inside the panel, under the row, one at a time, and not as a popover: the
+  owner tried it on 2026-12-16 and likes it there. It is uncovered from its top
+  while the rows under it move away. The
+  per-app output picker is a menu from the row's output button. Hide, exclude and
+  pin are on the row's right-click menu.
+- **The window.** A clear window as tall as the screen, with the sheet at its
+  top. The glass draws its own shadow and needs clear room around it, or the
+  shadow is cut into dark square corners; and the window never changes size
+  while something opens, or the sheet would move with it. The sheet is as
+  tall as its content, never the other way round.
 - **Notices.** Trouble is a line directly under the row it concerns, with a
   yellow warning sign and one action ("Software volume stopped responding",
   "Try Again"). Waiting is a spinner and a sentence on the "Apps" caption

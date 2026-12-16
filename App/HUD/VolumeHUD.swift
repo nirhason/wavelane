@@ -71,7 +71,8 @@ final class VolumeHUD {
         self.panel = panel
         if let screen = NSScreen.main?.frame {
             panel.setFrameOrigin(NSPoint(
-                x: screen.midX - VolumeHUDView.size.width / 2, y: screen.minY + Self.bottomOffset
+                x: screen.midX - VolumeHUDView.size.width / 2 - Glass.shadowRoom,
+                y: screen.minY + Self.bottomOffset - Glass.shadowRoom
             ))
         }
         panel.alphaValue = 1
@@ -95,22 +96,25 @@ final class VolumeHUD {
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(origin: .zero, size: VolumeHUDView.size),
+            contentRect: NSRect(
+                x: 0, y: 0, width: VolumeHUDView.size.width + 2 * Glass.shadowRoom,
+                height: VolumeHUDView.size.height + 2 * Glass.shadowRoom
+            ),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // The glass has its own; see `Glass.shadowRoom`.
+        panel.hasShadow = false
         panel.level = .statusBar
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenAuxiliary]
 
-        let glass = NSGlassEffectView()
-        glass.cornerRadius = VolumeHUDView.size.height / 2
-        glass.contentView = NSHostingView(rootView: VolumeHUDView(state: state))
-        panel.contentView = glass
+        panel.contentView = NSHostingView(
+            rootView: VolumeHUDView(state: state).glassSheet(in: Capsule()).padding(Glass.shadowRoom)
+        )
         return panel
     }
 }

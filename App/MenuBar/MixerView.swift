@@ -13,21 +13,50 @@ struct MixerView: View {
     var loginItem: LoginItem?
     /// Asks for a name and saves what the apps sound like now under it.
     var onSaveProfile: () -> Void = {}
-    /// The app whose equaliser is open when the panel first shows; for
-    /// pictures. In use the button on the row opens it.
-    var equalizerOpenFor: String?
-    /// The app whose equaliser is open under its row: one at a time.
-    @State private var toneEditor: String?
+    /// What "Add Application" lists instead of this Mac's apps; for pictures.
+    var sampleInstalledApps: [InstalledApp]?
+    /// Draws its own sheet of glass. Off for pictures, which cannot show it.
+    var onGlass = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var snapshot: EngineSnapshot { model.snapshot }
     private var meters: MeterModel { model.meters }
     private var sections: AppSections { AppSections(snapshot.apps) }
     private var openEditor: String? {
-        ToneEditorChoice.kept(toneEditor, among: snapshot.apps, outputAvailable: snapshot.outputToneAvailable)
+        ToneEditorChoice.kept(layout.toneEditor, among: snapshot.apps, outputAvailable: snapshot.outputToneAvailable)
     }
     private var outputToneOpen: Bool { openEditor == ToneEditorChoice.output }
 
+    /// The list gives up the room that the output's equaliser takes.
+    private var listHeight: CGFloat {
+        max(PanelMetrics.minimumListHeight, layout.maxListHeight - (outputToneOpen ? ToneEditor.height + 12 : 0))
+    }
+
     var body: some View {
+        Group {
+            if layout.isAddingApp {
+                AddAppView(model: model, sample: sampleInstalledApps) { layout.isAddingApp = false }
+                    .transition(.opacity)
+            } else {
+                mixer.transition(.opacity)
+            }
+        }
+        .padding(Glass.contentPadding)
+        .frame(width: Glass.panelWidth)
+        // As tall as its content, whatever height the window has now: the
+        // window follows the content and never the other way round.
+        .fixedSize(horizontal: false, vertical: true)
+        // Inside the animations, so that the sheet and what is on it move as one.
+        .modifier(PanelSheet(onGlass: onGlass))
+        .animation(reduceMotion ? nil : Glass.transition, value: openEditor)
+        .animation(reduceMotion ? nil : Glass.transition, value: showHidden)
+        .animation(reduceMotion ? nil : Glass.transition, value: layout.isAddingApp)
+        .animation(reduceMotion ? nil : Glass.transition, value: snapshot.apps.map { "\($0.id)\($0.pinned)\($0.hidden)" })
+        .onChange(of: openEditor) { _, kept in layout.toneEditor = kept }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeightChange($0) }
+    }
+
+    private var mixer: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 if snapshot.safeMode { safeModeNotice }
@@ -43,8 +72,8 @@ struct MixerView: View {
                     },
                     onMute: { [output = snapshot.output.deviceUID] in model.send(.setOutputMuted($0, of: output)) },
                     tone: snapshot.outputToneAvailable ? (
-                        inUse: !snapshot.outputTone.isFlat, isEditing: outputToneOpen,
-                        onToggle: { toneEditor = outputToneOpen ? nil : ToneEditorChoice.output }
+                        inUse: snapshot.outputTone.isSwitchedOn, isEditing: outputToneOpen,
+                        onToggle: { layout.toneEditor = outputToneOpen ? nil : ToneEditorChoice.output }
                     ) : nil
                 )
                 if outputToneOpen {
@@ -59,6 +88,7 @@ struct MixerView: View {
                     )
                     // A different output has a different tone: start afresh.
                     .id(output)
+                    .transition(.reveal)
                 }
                 outputNotice
                 EndpointRow(
@@ -80,32 +110,26 @@ struct MixerView: View {
             Divider().padding(.vertical, 12)
 
             // A long list scrolls; a short one takes just the room it needs.
-            ViewThatFits(in: .vertical) {
-                appList
-                ScrollViewReader { proxy in
-                    ScrollView { appList }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .scrollIndicatorsFlash(onAppear: true)
-                        // Asking for the hidden apps must show them, not
-                        // add them somewhere below the fold.
-                        .onAppear { if showHidden { proxy.scrollTo(Self.listEnd, anchor: .bottom) } }
-                        .onChange(of: showHidden) {
-                            guard showHidden else { return }
-                            DispatchQueue.main.async { proxy.scrollTo(Self.listEnd, anchor: .bottom) }
-                        }
-                }
+            // As wide as the panel, so that nothing at a row's edge is cut.
+            ScrollViewReader { proxy in
+                ScrollView { appList.padding(.horizontal, Glass.contentPadding) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicatorsFlash(onAppear: true)
+                    // Asking for the hidden apps must show them, not
+                    // add them somewhere below the fold.
+                    .onAppear { if showHidden { proxy.scrollTo(Self.list, anchor: .bottom) } }
+                    .onChange(of: showHidden) {
+                        guard showHidden else { return }
+                        DispatchQueue.main.async { proxy.scrollTo(Self.list, anchor: .bottom) }
+                    }
             }
-            .frame(maxHeight: layout.maxListHeight)
+            .padding(.horizontal, -Glass.contentPadding)
+            .frame(maxHeight: listHeight)
 
             Divider().padding(.vertical, 10)
 
             footer
         }
-        .padding(Glass.contentPadding)
-        .frame(width: Glass.panelWidth)
-        .onAppear { if toneEditor == nil { toneEditor = equalizerOpenFor } }
-        .onChange(of: openEditor) { _, kept in toneEditor = kept }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeightChange($0) }
     }
 
     private func sendLevel(_ command: EngineCommand, key: String, final: Bool) {
@@ -120,7 +144,7 @@ struct MixerView: View {
     // MARK: Apps
 
     private var appList: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 3) {
             if OutputNotice.choose(for: snapshot) == nil, !sections.isEmpty, snapshot.capturePermission == .denied {
                 NoticeRow(text: "Wavelane needs audio access to change an app's volume", action: "Permissions…", perform: onShowPermissions)
                     .padding(.bottom, 3)
@@ -144,33 +168,38 @@ struct MixerView: View {
                 Text(sections.pinned.isEmpty ? "No app is playing sound" : "No other app is playing sound")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
-                    .frame(height: 24)
+                    .frame(height: 34)
             }
             ForEach(sections.regular) { appRow($0) }
             if showHidden, !sections.hidden.isEmpty {
                 caption("Hidden", symbol: "eye.slash.fill").padding(.top, 5)
                 ForEach(sections.hidden) { appRow($0).opacity(0.6) }
             }
-            Color.clear.frame(height: 0).padding(.top, -9).id(Self.listEnd)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .id(Self.list)
     }
 
-    /// An app's row and, when asked for, its equaliser under it.
-    @ViewBuilder private func appRow(_ app: AppState) -> some View {
+    /// An app's row and, when asked for, its equaliser under it. One piece,
+    /// so that the equaliser stays with its row while rows above it move.
+    private func appRow(_ app: AppState) -> some View {
         let open = openEditor == app.id
-        AppRow(app: app, model: model, meters: meters, isEditingTone: open) {
-            toneEditor = toneEditor == app.id ? nil : app.id
-        }
-        if open {
-            ToneEditor(
-                name: app.name, engineTone: app.tone, key: "tone:\(app.id)", model: model,
-                command: { .setAppTone(app.id, $0) }
-            )
+        return VStack(alignment: .leading, spacing: 3) {
+            AppRow(app: app, model: model, meters: meters, isEditingTone: open) {
+                layout.toneEditor = layout.toneEditor == app.id ? nil : app.id
+            }
+            if open {
+                ToneEditor(
+                    name: app.name, engineTone: app.tone, key: "tone:\(app.id)", model: model,
+                    command: { .setAppTone(app.id, $0) }
+                )
+                .padding(.bottom, 5)
+                .transition(.reveal)
+            }
         }
     }
 
-    private static let listEnd = "list-end"
+    private static let list = "list"
 
     private func caption(_ text: String, symbol: String?) -> some View {
         HStack(spacing: 4) {
@@ -274,6 +303,18 @@ struct MixerView: View {
                 .accessibilityLabel(showHidden ? "Hide hidden apps" : "Show \(sections.hidden.count) hidden apps")
             }
             Spacer()
+            Button { layout.isAddingApp = true } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
+                    Text("Add Application…").font(.system(size: 11))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+                .frame(height: 22)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Pin any app on this Mac, open or not")
             Menu {
                 if !sections.hidden.isEmpty {
                     Toggle("Show Hidden Apps", isOn: $showHidden)
@@ -305,6 +346,35 @@ struct MixerView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("Settings")
+        }
+    }
+}
+
+/// Uncovers a view from its top, at the pace at which what is under it moves
+/// away, so that the two are never seen through each other.
+private struct Reveal: ViewModifier {
+    let part: CGFloat
+
+    func body(content: Content) -> some View {
+        content.mask(alignment: .top) { Rectangle().scaleEffect(y: part, anchor: .top) }
+    }
+}
+
+extension AnyTransition {
+    fileprivate static var reveal: AnyTransition {
+        .modifier(active: Reveal(part: 0), identity: Reveal(part: 1))
+    }
+}
+
+private struct PanelSheet: ViewModifier {
+    let onGlass: Bool
+    private let shape = RoundedRectangle(cornerRadius: Glass.panelCornerRadius, style: .continuous)
+
+    func body(content: Content) -> some View {
+        if onGlass {
+            content.clipShape(shape).glassSheet(in: shape)
+        } else {
+            content
         }
     }
 }

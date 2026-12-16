@@ -88,7 +88,7 @@ import Testing
 
     @Test func eightAppsFitOnTheSmallestMacBookWithoutScrolling() {
         // 13-inch MacBook Air at its default size: about 900 points under the menu bar.
-        let eightRowsAndTwoCaptions: CGFloat = 8 * 33 + 2 * 25
+        let eightRowsAndTwoCaptions: CGFloat = 8 * 37 + 2 * 25
         #expect(PanelMetrics.maxListHeight(visibleScreenHeight: 900) >= eightRowsAndTwoCaptions)
     }
 }

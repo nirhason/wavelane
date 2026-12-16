@@ -11,7 +11,7 @@ final class StatusItemController {
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
     private var iconLook: IconLook?
-    private let layout = PanelLayout()
+    let layout = PanelLayout()
 
     private struct IconLook: Equatable {
         var level: Float
@@ -41,7 +41,7 @@ final class StatusItemController {
     }
 
     var isPanelVisible: Bool { panel?.isVisible ?? false }
-    var panelFrame: NSRect? { isPanelVisible ? panel?.frame : nil }
+    var panelFrame: NSRect? { isPanelVisible ? panel?.sheetFrame : nil }
 
     @objc private func statusItemClicked() {
         togglePanel()
@@ -68,10 +68,13 @@ final class StatusItemController {
         layout.maxListHeight = PanelMetrics.maxListHeight(visibleScreenHeight: screen?.visibleFrame.height ?? 800)
         // It may have been changed in System Settings since.
         loginItem?.refresh()
+        layout.isAddingApp = false
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        place(panel, size: panel.fittingContentSize)
+        place(panel)
         panel.makeKeyAndOrderFront(nil)
+        // Nothing is ringed until the Tab key asks for it.
+        panel.makeFirstResponder(nil)
         statusItem.button?.highlight(true)
         installDismissal()
         // The engine listens to what apps are playing, for the meters, only
@@ -93,13 +96,14 @@ final class StatusItemController {
         MixerPanel(rootView: MixerView(
             model: model, layout: layout,
             showHidden: showsHiddenApps,
-            onHeightChange: { [weak self] height in self?.contentHeightChanged(height) },
+            onHeightChange: { [weak self] height in self?.panel?.sheetHeight = height },
             onShowPermissions: { [weak self] in
                 self?.closePanel()
                 self?.onShowPermissions()
             },
             loginItem: loginItem,
-            onSaveProfile: { [weak self] in self?.saveProfile() }
+            onSaveProfile: { [weak self] in self?.saveProfile() },
+            onGlass: true
         ))
     }
 
@@ -109,21 +113,13 @@ final class StatusItemController {
         model.send(.saveProfile(name))
     }
 
-    private func contentHeightChanged(_ height: CGFloat) {
-        guard let panel, panel.isVisible, abs(panel.frame.height - height) > 0.5 else { return }
-        place(panel, size: NSSize(width: Glass.panelWidth, height: height))
-    }
-
-    /// Centres the panel under the icon, 6 pt below the menu bar, and keeps
+    /// Centres the sheet under the icon, 6 pt below the menu bar, and keeps
     /// it on the screen the icon is on.
-    private func place(_ panel: NSPanel, size: NSSize) {
+    private func place(_ panel: MixerPanel) {
         guard let button = statusItem.button, let window = button.window else { return }
         let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? anchor
-        var x = anchor.midX - size.width / 2
-        x = min(max(x, screen.minX + Glass.screenMargin), screen.maxX - size.width - Glass.screenMargin)
-        let y = anchor.minY - Glass.panelGap - size.height
-        panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        panel.hangSheet(centredAt: anchor.midX, below: anchor.minY, within: screen)
     }
 
     // MARK: Dismissal
@@ -136,10 +132,24 @@ final class StatusItemController {
         }) {
             monitors.append(monitor)
         }
-        // Escape.
+        // In the clear room around the sheet: outside, as far as anyone can see.
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, event.window === panel,
+                      !panel.sheetFrame.contains(panel.convertPoint(toScreen: event.locationInWindow)) else { return }
+                self.closePanel()
+            }
+            return event
+        }) {
+            monitors.append(monitor)
+        }
+        // Escape: out of the list of apps first, then out of the panel.
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard event.keyCode == 53 else { return event }
-            MainActor.assumeIsolated { self?.closePanel() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.layout.isAddingApp { self.layout.isAddingApp = false } else { self.closePanel() }
+            }
             return nil
         }) {
             monitors.append(monitor)

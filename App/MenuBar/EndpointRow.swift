@@ -36,21 +36,13 @@ struct EndpointRow: View {
                 // is not ours to set greys out.
                 HStack(spacing: 8) {
                     HStack(spacing: 8) {
-                        Button {
-                            onMute(!state.muted)
-                        } label: {
-                            Image(systemName: isInput
+                        MuteButton(
+                            name: title,
+                            symbol: isInput
                                 ? Symbols.microphone(muted: state.muted)
-                                : Symbols.volume(level: level, muted: state.muted))
-                                .font(.system(size: 13, weight: .medium))
-                                .frame(width: 22, height: 20)
-                                .contentShape(.rect)
-                                .contentTransition(.symbolEffect(.replace))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(state.muted ? .secondary : .primary)
-                        .help(state.muted ? "Unmute" : "Mute")
-                        .accessibilityLabel(state.muted ? "Unmute \(title)" : "Mute \(title)")
+                                : Symbols.volume(level: level, muted: state.muted),
+                            muted: state.muted
+                        ) { onMute(!state.muted) }
 
                         ClearSlider(
                             label: "\(title) volume", valueText: Percent.text(level),

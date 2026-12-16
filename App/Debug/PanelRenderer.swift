@@ -11,6 +11,7 @@ enum PanelRenderer {
     static func run(model: MixerModel, folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         model.meters.start()
+        let installed = InstalledApps.scan([URL(fileURLWithPath: "/System/Applications")])
         var windows: [NSWindow] = []
         var jobs: [(NSView, URL)] = []
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
@@ -20,14 +21,21 @@ enum PanelRenderer {
             }
             // An app's equaliser, open under its row.
             let equalizer = sheet(
-                MixerView(model: model, equalizerOpenFor: "com.google.Chrome"), radius: Glass.panelCornerRadius
+                MixerView(model: model, layout: layout(toneEditor: "com.google.Chrome")), radius: Glass.panelCornerRadius
             )
             jobs.append((host(equalizer, appearance, &windows), folder.appendingPathComponent("panel-\(name)-equalizer.png")))
             // The output's own equaliser, open under the Output row.
             let outputEqualizer = sheet(
-                MixerView(model: model, equalizerOpenFor: ToneEditorChoice.output), radius: Glass.panelCornerRadius
+                MixerView(model: model, layout: layout(toneEditor: ToneEditorChoice.output)), radius: Glass.panelCornerRadius
             )
             jobs.append((host(outputEqualizer, appearance, &windows), folder.appendingPathComponent("panel-\(name)-output-equalizer.png")))
+            // Every app on the Mac, to pin from.
+            let adding = PanelLayout()
+            adding.isAddingApp = true
+            let picker = sheet(
+                MixerView(model: model, layout: adding, sampleInstalledApps: installed), radius: Glass.panelCornerRadius
+            )
+            jobs.append((host(picker, appearance, &windows), folder.appendingPathComponent("panel-\(name)-add.png")))
             // A short screen: the list scrolls, and asking for the hidden
             // apps brings them into view.
             let short = PanelLayout()
@@ -47,6 +55,13 @@ enum PanelRenderer {
             _ = windows
             exit(0)
         }
+    }
+
+    private static func layout(toneEditor: String) -> PanelLayout {
+        let layout = PanelLayout()
+        layout.toneEditor = toneEditor
+        layout.maxListHeight = 900
+        return layout
     }
 
     static func sheet(_ content: some View, radius: CGFloat) -> some View {

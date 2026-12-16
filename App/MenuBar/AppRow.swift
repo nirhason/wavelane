@@ -13,6 +13,7 @@ struct AppRow: View {
     var onToggleTone: () -> Void = {}
 
     @State private var held = HeldValue<Float>()
+    @State private var hovering = false
 
     private var volume: Float { held.value ?? app.volume }
     private var isBoosted: Bool { volume > 1 }
@@ -25,18 +26,23 @@ struct AppRow: View {
             Image(nsImage: AppIcons.icon(for: app))
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 22, height: 22)
+                .frame(width: 28, height: 28)
                 .saturation(isDimmed ? 0.2 : 1)
                 .opacity(isDimmed ? 0.6 : 1)
                 .accessibilityHidden(true)
-                .overlay(alignment: .bottomTrailing) { outputBadge }
+                .overlay(alignment: .topLeading) {
+                    PinButton(name: app.name, pinned: app.pinned, isNear: hovering) {
+                        model.send(.setAppPinned(app.id, !app.pinned))
+                    }
+                    .offset(x: -8, y: -6)
+                }
             Text(app.name)
                 .font(.system(size: 12.5))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(width: 112, alignment: .leading)
+                .frame(width: 104, alignment: .leading)
                 .opacity(app.isPresent ? 1 : 0.6)
-                .help(app.isPresent ? app.name : "\(app.name) is not running")
+                .help(app.isPresent ? app.name : "\(app.name) is not open. What you set here waits for it.")
 
             if let note {
                 Image(systemName: note.symbol)
@@ -57,26 +63,19 @@ struct AppRow: View {
                 controls
             }
         }
-        .frame(height: 24)
+        .frame(height: 34)
         .contentShape(.rect)
+        .onHover { hovering = $0 }
         .contextMenu { actions }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(app.name)
     }
 
     @ViewBuilder private var controls: some View {
-        Button {
-            model.send(.setAppMuted(app.id, !app.muted))
-        } label: {
-            Image(systemName: Symbols.volume(level: min(1, volume), muted: app.muted))
-                .font(.system(size: 11, weight: .medium))
-                .frame(width: 20, height: 20)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(app.muted ? .tertiary : .secondary)
-        .help(app.muted ? "Unmute" : "Mute")
-        .accessibilityLabel(app.muted ? "Unmute \(app.name)" : "Mute \(app.name)")
+        MuteButton(
+            name: app.name, symbol: Symbols.volume(level: min(1, volume), muted: app.muted),
+            muted: app.muted, size: 11, prominent: false
+        ) { model.send(.setAppMuted(app.id, !app.muted)) }
 
         ClearSlider(
             label: "\(app.name) volume", valueText: Percent.text(volume),
@@ -89,6 +88,7 @@ struct AppRow: View {
                 }
             ),
             boostFrom: BoostScale.unity, muted: app.muted,
+            resetPosition: BoostScale.unity,
             meter: { [meters, id = app.id] in meters.reading(id) },
             onEditingChanged: { editing in
                 if editing {
@@ -103,13 +103,16 @@ struct AppRow: View {
         .onChange(of: app.volume) { held.engineChanged() }
 
         trailing
-        toneButton
+        HStack(spacing: 4) {
+            toneButton
+            outputButton
+        }
     }
 
     /// Opens the equaliser and balance. In the accent colour while either
     /// is doing something to the sound.
     private var toneButton: some View {
-        ToneButton(name: app.name, inUse: !app.tone.isFlat, isEditing: isEditingTone, action: onToggleTone)
+        ToneButton(name: app.name, inUse: app.tone.isSwitchedOn, isEditing: isEditingTone, action: onToggleTone)
     }
 
     /// Always takes its place, so that the slider keeps its length when a
@@ -135,29 +138,26 @@ struct AppRow: View {
                 .lineLimit(1)
                 .fixedSize()
                 .frame(width: 32, alignment: .leading)
-                .help(isBoosted ? "Boosted above 100%" : "")
+                .contentShape(.rect)
+                .onTapGesture(count: 2) { model.send(.setAppVolume(app.id, 1)) }
+                .help(isBoosted ? "Boosted above 100%. Double-click to go back to 100%" : "")
                 .accessibilityHidden(true)
         }
     }
 
-    /// A small mark on the icon of an app that was sent to an output of
-    /// the user's choosing.
-    @ViewBuilder private var outputBadge: some View {
-        if let text = outputs.note, note == nil {
-            Image(systemName: "arrow.up.right.circle.fill")
-                .font(.system(size: 10, weight: .semibold))
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, Clear.accent)
-                .offset(x: 4, y: 3)
-                .help(text)
-                .accessibilityLabel(text)
-        }
-    }
-
-    @ViewBuilder private var outputMenu: some View {
+    /// Where the app plays: the symbol of its output, in the accent colour
+    /// when the user chose one for it.
+    private var outputButton: some View {
         let choices = outputs
-        if choices.isWorthShowing, app.exclusion == nil {
-            Menu("Play On") {
+        let device = choices.chosenDevice ?? model.device(model.snapshot.output.deviceUID)
+        let symbol = choices.isAway
+            ? "cable.connector.slash"
+            : device.map {
+                // The Mac's own shape is a sliver at this size.
+                $0.transport == .builtIn ? "hifispeaker.fill" : Symbols.device($0.transport, isInput: false)
+            } ?? "hifispeaker.fill"
+        return Menu {
+            Section("Play \(app.name) on") {
                 ForEach(choices.items, id: \.uid) { item in
                     Toggle(item.title, isOn: Binding(
                         get: { item.isChosen },
@@ -166,20 +166,74 @@ struct AppRow: View {
                     .disabled(!item.isAvailable)
                 }
             }
-            Divider()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(app.outputDeviceUID == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Clear.accent))
+                .frame(width: 24, height: 22)
+                .contentShape(.rect)
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(choices.help)
+        .accessibilityLabel("Output for \(app.name)")
+        .accessibilityValue(choices.chosenDevice?.name ?? (choices.isAway ? "Not connected" : "Automatic"))
     }
 
     @ViewBuilder private var actions: some View {
         Button(app.pinned ? "Unpin" : "Pin to Top") { model.send(.setAppPinned(app.id, !app.pinned)) }
         Button(app.hidden ? "Show in List" : "Hide from List") { model.send(.setAppHidden(app.id, !app.hidden)) }
         Divider()
-        outputMenu
         if app.exclusion == nil {
             Button("Leave It Alone") { model.send(.setAppExcluded(app.id, true)) }
         } else {
             Button("Let Wavelane Control It") { model.send(.setAppExcluded(app.id, false)) }
         }
+    }
+}
+
+/// The pin on an app's icon: always there, so that it can be found, and in
+/// the accent colour once the app is pinned.
+private struct PinButton: View {
+    let name: String
+    let pinned: Bool
+    /// The pointer is on the row.
+    let isNear: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 7.5, weight: .bold))
+                .foregroundStyle(pinned ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                .frame(width: 15, height: 15)
+                .background {
+                    Circle().fill(pinned ? AnyShapeStyle(Clear.accent) : AnyShapeStyle(Color(nsColor: .windowBackgroundColor)))
+                    Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5)
+                }
+                .opacity(pinned || isNear ? 1 : 0.85)
+                .padding(2)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .help(pinned ? "Unpin \(name)" : "Keep \(name) at the top, open or not")
+        .accessibilityLabel(pinned ? "Unpin \(name)" : "Pin \(name)")
+    }
+}
+
+/// Names of installed apps, looked up once each.
+@MainActor
+enum AppNames {
+    private static var cache: [String: String] = [:]
+
+    static func installed(_ id: String) -> String? {
+        if let cached = cache[id] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+        let name = InstalledApps.name(of: url)
+        cache[id] = name
+        return name
     }
 }
 

@@ -56,6 +56,14 @@ import Testing
         #expect(BalanceScale.text(1) == "100% right")
     }
 
+    /// A switch that was turned on must light the mark, even at level bands.
+    @Test func theMarkFollowsTheSwitch() {
+        #expect(!Tone().isSwitchedOn)
+        #expect(Tone(equalizerOn: true).isSwitchedOn)
+        #expect(!Tone(equalizerOn: false, bands: [3]).isSwitchedOn)
+        #expect(Tone(balance: 0.3).isSwitchedOn)
+    }
+
     @Test func everyPresetIsTenBandsInRange() {
         #expect(TonePresets.all.first?.name == "Flat")
         #expect(TonePresets.all.first?.bands == [Float](repeating: 0, count: 10))

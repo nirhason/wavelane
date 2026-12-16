@@ -2,7 +2,7 @@ import AudioEngine
 @testable import MenuBarApp
 import Testing
 
-/// The "Play On" menu of an app's row.
+/// The output button of an app's row.
 @Suite struct AppOutputChoicesTests {
     private func device(_ uid: String, out: Int = 2, in input: Int = 0, alive: Bool = true) -> DeviceInfo {
         DeviceInfo(
@@ -25,42 +25,48 @@ import Testing
 
     @Test func theFirstChoiceIsToFollowTheApp() {
         let choices = AppOutputChoices(app: app(), devices: devices)
-        #expect(choices.items.first == .init(uid: nil, title: "Same as the App", isChosen: true, isAvailable: true))
+        #expect(choices.items.first == .init(uid: nil, title: "Automatic", isChosen: true, isAvailable: true))
     }
 
     @Test func onlyOutputsThatCanCarryAStripAreOffered() {
+        let offered = AppOutputChoices(app: app(), devices: devices).items.dropFirst().filter(\.isAvailable)
+        #expect(offered.map(\.uid) == ["speakers", "display"])
+        #expect(offered.map(\.title) == ["Speakers", "Display"])
+        #expect(offered.allSatisfy { !$0.isChosen })
+    }
+
+    /// Left out without a word, a headset would look like a fault.
+    @Test func anOutputThatCannotCarryAStripIsListedAndSaysSo() {
         let choices = AppOutputChoices(app: app(), devices: devices)
-        #expect(choices.items.dropFirst().map(\.uid) == ["speakers", "display"])
-        #expect(choices.items.dropFirst().map(\.title) == ["Speakers", "Display"])
-        #expect(choices.items.dropFirst().allSatisfy { !$0.isChosen && $0.isAvailable })
+        #expect(choices.items.last == .init(
+            uid: "headset", title: "Headset (Not Supported Yet)", isChosen: false, isAvailable: false
+        ))
+        #expect(!choices.items.contains { $0.uid == "mic" })
     }
 
     @Test func theChosenOutputIsMarked() {
         let choices = AppOutputChoices(app: app(output: "display"), devices: devices)
         #expect(choices.items.filter(\.isChosen).map(\.uid) == ["display"])
-        #expect(choices.note == "Plays on Display")
+        #expect(choices.help == "Plays on Display")
+        #expect(choices.chosenDevice?.uid == "display")
+        #expect(!choices.isAway)
     }
 
     /// The choice is kept while the output is away, and the menu says so
     /// instead of showing nothing as chosen.
     @Test func anOutputThatIsAwayIsStillShownAsChosen() {
         let choices = AppOutputChoices(app: app(output: "airpods"), devices: devices)
-        #expect(choices.items.last == .init(
+        #expect(choices.items.contains(.init(
             uid: "airpods", title: "Chosen Output (Not Connected)", isChosen: true, isAvailable: false
-        ))
+        )))
         #expect(choices.items.filter(\.isChosen).count == 1)
-        #expect(choices.note == "Its chosen output is not connected")
+        #expect(choices.isAway)
+        #expect(choices.chosenDevice == nil)
     }
 
-    @Test func anAppThatFollowsItselfHasNoNote() {
-        #expect(AppOutputChoices(app: app(), devices: devices).note == nil)
-    }
-
-    /// With one usable output there is nowhere to send an app.
-    @Test func oneOutputIsNoChoice() {
-        #expect(!AppOutputChoices(app: app(), devices: [device("speakers"), device("headset", in: 1)]).isWorthShowing)
-        #expect(AppOutputChoices(app: app(), devices: devices).isWorthShowing)
-        // A choice made earlier can always be undone.
-        #expect(AppOutputChoices(app: app(output: "gone"), devices: [device("speakers")]).isWorthShowing)
+    @Test func anAppThatFollowsItselfHasNoChosenOutput() {
+        let choices = AppOutputChoices(app: app(), devices: devices)
+        #expect(choices.chosenDevice == nil)
+        #expect(!choices.isAway)
     }
 }

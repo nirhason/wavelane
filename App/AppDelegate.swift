@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.model = model
             statusItemController = controller
             showDevelopmentAids(controller: controller)
+            if CommandLine.arguments.contains("--tour") { tour(controller.layout) }
             return
         }
         #endif
@@ -97,6 +98,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     #if DEBUG
+    /// Opens and closes what opens in the panel, a step every second and a
+    /// half, so that a script can take pictures of the real window.
+    private func tour(_ layout: PanelLayout) {
+        let steps: [(PanelLayout) -> Void] = [
+            { $0.toneEditor = ToneEditorChoice.output }, { $0.toneEditor = nil },
+            { $0.toneEditor = "com.google.Chrome" }, { $0.toneEditor = "com.apple.TV" }, { $0.toneEditor = nil },
+            { $0.isAddingApp = true }, { $0.isAddingApp = false },
+        ]
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            for step in steps {
+                try? await Task.sleep(for: .seconds(1.5))
+                step(layout)
+            }
+        }
+    }
+
     /// Launch flags used to capture screenshots during development.
     private func showDevelopmentAids(controller: StatusItemController) {
         if CommandLine.arguments.contains("--show-permissions") {

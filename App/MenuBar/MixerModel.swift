@@ -48,11 +48,17 @@ final class MixerModel {
     /// The panel's level meters; they run only while it is on screen.
     let meters: MeterModel
 
+    /// The snapshot as the engine gave it; see `AppPresentation`.
+    @ObservationIgnored private var engineSnapshot: EngineSnapshot?
+    @ObservationIgnored private let runningApps: RunningApps?
+
     convenience init(engine: Engine) {
-        self.init(backend: MixerBackend(engine: engine))
+        self.init(backend: MixerBackend(engine: engine), runningApps: RunningApps())
     }
 
-    init(backend: MixerBackend) {
+    /// Without `runningApps`, an app is open when the engine says so.
+    init(backend: MixerBackend, runningApps: RunningApps? = nil) {
+        self.runningApps = runningApps
         meters = MeterModel(source: backend.meters)
         // One consumer, so commands reach the engine in the order they were sent.
         let (stream, continuation) = AsyncStream.makeStream(of: Request.self)
@@ -66,10 +72,19 @@ final class MixerModel {
         Task { [weak self] in
             for await snapshot in backend.snapshots() {
                 guard let self else { return }
-                self.snapshot = snapshot
-                self.onSnapshot?(snapshot)
+                self.engineSnapshot = snapshot
+                self.present()
             }
         }
+        runningApps?.onChange = { [weak self] in self?.present() }
+    }
+
+    private func present() {
+        guard var shown = engineSnapshot else { return }
+        shown.apps = AppPresentation.rows(shown.apps, running: runningApps?.identifiers ?? [], name: AppNames.installed)
+        guard shown != snapshot else { return }
+        snapshot = shown
+        onSnapshot?(shown)
     }
 
     /// `completion` gets the state as it is once the command has been carried
