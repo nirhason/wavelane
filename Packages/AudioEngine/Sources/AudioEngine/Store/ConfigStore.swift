@@ -1,5 +1,41 @@
 import Foundation
 
+/// What an app sounds like: the part of its settings a profile keeps.
+public struct AppSound: Codable, Sendable, Equatable {
+    public var volume: Float
+    public var muted: Bool
+    public var outputDeviceUID: DeviceUID?
+
+    public init(volume: Float = 1, muted: Bool = false, outputDeviceUID: DeviceUID? = nil) {
+        self.volume = volume
+        self.muted = muted
+        self.outputDeviceUID = outputDeviceUID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case volume, muted
+        case outputDeviceUID = "outputDevice"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        volume = try container.decodeIfPresent(Float.self, forKey: .volume) ?? 1
+        muted = try container.decodeIfPresent(Bool.self, forKey: .muted) ?? false
+        outputDeviceUID = try container.decodeIfPresent(DeviceUID.self, forKey: .outputDeviceUID)
+    }
+
+    /// True when this says nothing an app would not sound like anyway.
+    public var isDefault: Bool { volume == 1 && !muted && outputDeviceUID == nil }
+
+    /// Values a damaged file could carry, brought back in range.
+    func sanitized() -> AppSound {
+        AppSound(
+            volume: volume.isFinite ? min(BoostMapping.maximum, max(0, volume)) : 1, muted: muted,
+            outputDeviceUID: outputDeviceUID?.isEmpty == true ? nil : outputDeviceUID
+        )
+    }
+}
+
 /// What the user has chosen for one app.
 public struct AppSettings: Codable, Sendable, Equatable {
     /// 0...4, where 1 is 100% (not gain).
@@ -45,6 +81,16 @@ public struct AppSettings: Codable, Sendable, Equatable {
         outputDeviceUID = try container.decodeIfPresent(DeviceUID.self, forKey: .outputDeviceUID)
     }
 
+    /// The part of these settings that a profile keeps.
+    public var sound: AppSound {
+        get { AppSound(volume: volume, muted: muted, outputDeviceUID: outputDeviceUID) }
+        set {
+            volume = newValue.volume
+            muted = newValue.muted
+            outputDeviceUID = newValue.outputDeviceUID
+        }
+    }
+
     /// True when these settings say nothing an app would not have anyway.
     /// The remembered name alone is not a setting.
     public var isDefault: Bool {
@@ -80,6 +126,12 @@ public struct Config: Codable, Sendable, Equatable {
     /// The outputs the user prefers, most preferred first; empty leaves
     /// the choice of output to the system. Since version 3.
     public var outputPriority: [DeviceUID]
+    /// Named sets of what apps sound like, by profile name and then by
+    /// bundle identifier. Since version 3.
+    public var profiles: [String: [String: AppSound]]
+
+    public static let profileLimit = 20
+    public static let profileNameLimit = 40
 
     public init() {
         version = Self.current
@@ -87,10 +139,11 @@ public struct Config: Codable, Sendable, Equatable {
         superVolumeKeysEnabled = true
         apps = [:]
         outputPriority = []
+        profiles = [:]
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, softwareVolume, superVolumeKeysEnabled, apps, outputPriority
+        case version, softwareVolume, superVolumeKeysEnabled, apps, outputPriority, profiles
     }
 
     private struct AnyKey: CodingKey {
@@ -114,6 +167,7 @@ public struct Config: Codable, Sendable, Equatable {
         }
         apps = decoded
         outputPriority = (try? container.decodeIfPresent([DeviceUID].self, forKey: .outputPriority)) ?? []
+        profiles = (try? container.decodeIfPresent([String: [String: AppSound]].self, forKey: .profiles)) ?? [:]
     }
 
     /// Values a hand-edited or damaged file could carry, brought back in range.
@@ -128,10 +182,28 @@ public struct Config: Codable, Sendable, Equatable {
             if !entry.key.isEmpty, !settings.isDefault { result[entry.key] = settings }
         }
         copy.outputPriority = Self.cleaned(outputPriority)
+        copy.profiles = profiles.reduce(into: [:]) { result, entry in
+            guard let name = Self.profileName(entry.key) else { return }
+            result[name] = entry.value.reduce(into: [:]) { sounds, app in
+                let sound = app.value.sanitized()
+                if !app.key.isEmpty, !sound.isDefault { sounds[app.key] = sound }
+            }
+        }
         copy.softwareVolume = softwareVolume.mapValues { entry in
             SoftwareVolume(level: entry.level.isFinite ? min(1, max(0, entry.level)) : 1, muted: entry.muted)
         }
         return copy
+    }
+
+    /// A profile's name as it is kept, or nil for one that is no name.
+    static func profileName(_ raw: String) -> String? {
+        let name = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(profileNameLimit))
+        return name.isEmpty ? nil : name
+    }
+
+    /// What every app sounds like under these settings: the content of a profile.
+    var currentSounds: [String: AppSound] {
+        apps.compactMapValues { $0.sound.isDefault ? nil : $0.sound }
     }
 
     /// A list of outputs with the blanks and the repeats taken out.

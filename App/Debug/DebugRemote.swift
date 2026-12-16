@@ -16,6 +16,9 @@ import SwiftUI
 ///     pin <app id> <0|1>
 ///     hide <app id> <0|1>
 ///     leave-safe-mode
+///     output <app id> [device uid]        send an app to an output, or back
+///     save-profile <name> / apply-profile <name> / delete-profile <name>
+///     prefer <uid>|<uid>|…        the order of preferred outputs
 ///     render <folder>             draw the panel as it is now, and write
 ///                                 the rows and meters beside it as text
 ///
@@ -55,6 +58,11 @@ final class DebugRemote {
         case "pin": model.send(.setAppPinned(id, on))
         case "hide": model.send(.setAppHidden(id, on))
         case "leave-safe-mode": model.send(.leaveSafeMode)
+        case "output": model.send(.setAppOutput(id, value.isEmpty ? nil : value))
+        case "save-profile": model.send(.saveProfile(String(line.dropFirst("save-profile ".count))))
+        case "apply-profile": model.send(.applyProfile(String(line.dropFirst("apply-profile ".count))))
+        case "delete-profile": model.send(.deleteProfile(String(line.dropFirst("delete-profile ".count))))
+        case "prefer": model.send(.setOutputPriority(line.dropFirst("prefer".count).split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }))
         case "render": render(into: URL(fileURLWithPath: line.dropFirst("render ".count).description))
         default: break
         }
@@ -78,6 +86,7 @@ final class DebugRemote {
             "output: \(model.device(snapshot.output.deviceUID)?.name ?? "none") level \(snapshot.output.level) muted \(snapshot.output.muted) control \(snapshot.output.control) software volume \(snapshot.softwareVolumeStatus)",
             "panel open: \(controller.panelFrame != nil)",
             "safe mode: \(snapshot.safeMode)",
+            "profiles: \(snapshot.profiles), active \(snapshot.activeProfile ?? "none"), preferred outputs \(snapshot.outputPriority)",
         ]
         for app in snapshot.apps {
             let meter = model.meters.reading(app.id)
@@ -85,7 +94,7 @@ final class DebugRemote {
                 "\(app.name) [\(app.id)] volume \(app.volume) muted \(app.muted) status \(app.status) "
                     + "playing \(app.isPlaying) present \(app.isPresent) controllable \(app.isControllable) "
                     + "left alone \(app.exclusion.map { "\($0)" } ?? "no") pinned \(app.pinned) hidden \(app.hidden) "
-                    + "meter \(meter)"
+                    + "output \(app.outputDeviceUID ?? "its own") meter \(meter)"
             )
         }
         try? lines.joined(separator: "\n").write(

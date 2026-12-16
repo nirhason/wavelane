@@ -25,9 +25,13 @@ public struct EndpointState: Sendable, Equatable {
 }
 
 extension EngineSnapshot {
-    func with(outputPriority: [DeviceUID]) -> EngineSnapshot {
+    /// The parts of the snapshot that come straight from the settings.
+    func with(_ config: Config) -> EngineSnapshot {
         var copy = self
-        copy.outputPriority = outputPriority
+        copy.outputPriority = config.outputPriority
+        copy.profiles = config.profiles.keys.sorted()
+        let sounds = config.currentSounds
+        copy.activeProfile = copy.profiles.first { config.profiles[$0] == sounds }
         return copy
     }
 }
@@ -48,6 +52,10 @@ public struct EngineSnapshot: Sendable, Equatable {
     public var safeMode: Bool
     /// The outputs the user prefers, most preferred first.
     public var outputPriority: [DeviceUID] = []
+    /// The names of the saved profiles, in alphabetical order.
+    public var profiles: [String] = []
+    /// The profile that the apps sound like right now, if any.
+    public var activeProfile: String?
 
     public init(
         devices: [DeviceInfo], output: EndpointState, input: EndpointState, systemOutputUID: DeviceUID?,
@@ -97,6 +105,12 @@ public enum EngineCommand: Sendable, Equatable {
     /// The outputs the user prefers, most preferred first. Empty: the
     /// system chooses, as it does without this app.
     case setOutputPriority([DeviceUID])
+    /// Keep what every app sounds like now under this name.
+    case saveProfile(String)
+    /// Make every app sound as the profile says; apps it does not mention
+    /// go back to plain.
+    case applyProfile(String)
+    case deleteProfile(String)
     case systemWillSleep
     case systemDidWake
 }
@@ -392,6 +406,26 @@ public actor Engine {
             guard open != panelOpen else { break }
             panelOpen = open
             await replan()
+        case let .saveProfile(raw):
+            guard let name = Config.profileName(raw),
+                  config.profiles[name] != nil || config.profiles.count < Config.profileLimit else { break }
+            config.profiles[name] = config.currentSounds
+            try? store.save(config)
+        case let .applyProfile(name):
+            guard let sounds = config.profiles[name] else { break }
+            Log.engine.notice("applying a profile of \(sounds.count) app(s)")
+            // Every app that sounds like anything now, and every app the
+            // profile speaks of: the rest have nothing to change.
+            for id in Set(config.apps.keys).union(sounds.keys) {
+                var settings = config.apps[id] ?? AppSettings()
+                settings.sound = sounds[id] ?? AppSound()
+                config.apps[id] = settings.isDefault ? nil : settings
+            }
+            try? store.save(config)
+            await replan()
+        case let .deleteProfile(name):
+            guard config.profiles.removeValue(forKey: name) != nil else { break }
+            try? store.save(config)
         case let .setOutputPriority(list):
             config.outputPriority = Config.cleaned(list)
             try? store.save(config)
@@ -628,7 +662,7 @@ public actor Engine {
                 groups: groups, config: config, seenPlaying: seenPlaying, snapshot: halState, statuses: appStatuses
             ),
             safeMode: safeMode
-        ).with(outputPriority: config.outputPriority)
+        ).with(config)
     }
 
     /// Every operation ends here, so the meters always read the sessions

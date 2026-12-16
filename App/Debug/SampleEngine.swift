@@ -108,6 +108,11 @@ final class SampleEngine: @unchecked Sendable {
             case let .retryApp(id): change(id) { $0.status = .running }
             case .leaveSafeMode: snapshot.safeMode = false
             case let .setOutputPriority(list): snapshot.outputPriority = list
+            case let .saveProfile(name):
+                snapshot.profiles = Array(Set(snapshot.profiles + [name])).sorted()
+                snapshot.activeProfile = name
+            case let .applyProfile(name): snapshot.activeProfile = name
+            case let .deleteProfile(name): snapshot.profiles.removeAll { $0 == name }
             case .requestCapturePermission, .retrySoftwareVolume, .setPanelOpen, .systemWillSleep, .systemDidWake:
                 break
             }

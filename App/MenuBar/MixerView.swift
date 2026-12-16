@@ -11,6 +11,8 @@ struct MixerView: View {
     var onShowPermissions: () -> Void = {}
     /// Nil where the app cannot be a login item (sample data, pictures).
     var loginItem: LoginItem?
+    /// Asks for a name and saves what the apps sound like now under it.
+    var onSaveProfile: () -> Void = {}
 
     private var snapshot: EngineSnapshot { model.snapshot }
     private var meters: MeterModel { model.meters }
@@ -164,6 +166,27 @@ struct MixerView: View {
         }
     }
 
+    /// Named sets of what every app sounds like.
+    private var profilesMenu: some View {
+        Menu("Profiles") {
+            ForEach(snapshot.profiles, id: \.self) { name in
+                Toggle(name, isOn: Binding(
+                    get: { snapshot.activeProfile == name },
+                    set: { _ in model.send(.applyProfile(name)) }
+                ))
+            }
+            if !snapshot.profiles.isEmpty { Divider() }
+            Button("Save Current as Profile…", action: onSaveProfile)
+            if !snapshot.profiles.isEmpty {
+                Menu("Delete Profile") {
+                    ForEach(snapshot.profiles, id: \.self) { name in
+                        Button(name) { model.send(.deleteProfile(name)) }
+                    }
+                }
+            }
+        }
+    }
+
     /// The outputs to switch to by themselves when they connect.
     private var preferredOutputs: some View {
         let menu = OutputPriorityMenu(priority: snapshot.outputPriority, devices: snapshot.devices)
@@ -206,6 +229,7 @@ struct MixerView: View {
                     Toggle("Show Hidden Apps", isOn: $showHidden)
                     Divider()
                 }
+                profilesMenu
                 preferredOutputs
                 Button("Permissions…", action: onShowPermissions)
                 if let loginItem {

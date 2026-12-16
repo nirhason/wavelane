@@ -98,8 +98,15 @@ final class StatusItemController {
                 self?.closePanel()
                 self?.onShowPermissions()
             },
-            loginItem: loginItem
+            loginItem: loginItem,
+            onSaveProfile: { [weak self] in self?.saveProfile() }
         ))
+    }
+
+    private func saveProfile() {
+        closePanel()
+        guard let name = ProfilePrompt.askForName(existing: model.snapshot.profiles) else { return }
+        model.send(.saveProfile(name))
     }
 
     private func contentHeightChanged(_ height: CGFloat) {
