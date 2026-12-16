@@ -2,7 +2,7 @@ import AudioEngine
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, outputs, shortcuts, presets
+    case general, outputs, shortcuts, presets, about
 
     var id: Self { self }
 
@@ -12,6 +12,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .outputs: "Outputs"
         case .shortcuts: "Volume Keys"
         case .presets: "Presets"
+        case .about: "About"
         }
     }
 
@@ -21,6 +22,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .outputs: "hifispeaker"
         case .shortcuts: "keyboard"
         case .presets: "slider.vertical.3"
+        case .about: "info.circle"
         }
     }
 }
@@ -59,6 +61,7 @@ struct SettingsView: View {
                 case .outputs: OutputsPage(model: model)
                 case .shortcuts: ShortcutsPage(model: model, onShowPermissions: onShowPermissions)
                 case .presets: PresetsPage(model: model, onSaveProfile: onSaveProfile)
+                case .about: AboutPage()
                 }
             }
             .formStyle(.grouped)
@@ -335,6 +338,45 @@ private struct PresetsPage: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .help("Delete")
+    }
+}
+
+// MARK: About
+
+/// Where a donation is asked for, and the only place: never in the panel,
+/// and never by a message that comes up on its own.
+private struct AboutPage: View {
+    private static let sponsors = URL(string: "https://github.com/sponsors/nirhason")!
+
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
+    }
+
+    var body: some View {
+        Section {
+            LabeledContent("Version", value: version)
+            LabeledContent("Licence", value: "MIT, open source")
+        } header: {
+            Text("Wavelane")
+        }
+        Section {
+            HStack {
+                Label {
+                    Text("Support Wavelane")
+                } icon: {
+                    Image(systemName: "heart.fill").foregroundStyle(.pink)
+                }
+                Spacer()
+                Link("Donate…", destination: Self.sponsors)
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Donate through GitHub Sponsors")
+            }
+        } header: {
+            Text("Donations")
+        } footer: {
+            Text("Wavelane is free, with no locked features. If it is useful to you, you can give once or monthly through GitHub Sponsors, which opens in your browser.")
+                .settingsNote()
+        }
     }
 }
 

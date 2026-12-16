@@ -288,7 +288,9 @@ The rules that define it:
 - **The settings window** (asked for by the owner, 2026-12-16). What is set
   once and left: General (Open at Login, permissions), Outputs (the preferred
   ones, dragged into order), Volume Keys (what they return to, and every
-  shortcut), Presets (equalizer presets and profiles). The menu keeps only
+  shortcut), Presets (equalizer presets and profiles), About (the version, and
+  a button to GitHub Sponsors, the only place that asks for a donation). The
+  menu keeps only
   "Settings…", "Profiles" and "Quit".
 - **Shortcuts** (`Shortcuts`). Option with the volume keys moves to the next
   or previous output or app: the HUD's list opens and the mark moves in it,
