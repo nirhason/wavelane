@@ -13,6 +13,11 @@ struct MixerView: View {
     var loginItem: LoginItem?
     /// Asks for a name and saves what the apps sound like now under it.
     var onSaveProfile: () -> Void = {}
+    /// The app whose equaliser is open when the panel first shows; for
+    /// pictures. In use the button on the row opens it.
+    var equalizerOpenFor: String?
+    /// The app whose equaliser is open under its row: one at a time.
+    @State private var toneEditor: String?
 
     private var snapshot: EngineSnapshot { model.snapshot }
     private var meters: MeterModel { model.meters }
@@ -75,6 +80,7 @@ struct MixerView: View {
         }
         .padding(Glass.contentPadding)
         .frame(width: Glass.panelWidth)
+        .onAppear { if toneEditor == nil { toneEditor = equalizerOpenFor } }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeightChange($0) }
     }
 
@@ -97,7 +103,7 @@ struct MixerView: View {
             }
             if !sections.pinned.isEmpty {
                 caption("Pinned", symbol: "pin.fill")
-                ForEach(sections.pinned) { AppRow(app: $0, model: model, meters: meters) }
+                ForEach(sections.pinned) { appRow($0) }
             }
             HStack(spacing: 6) {
                 caption("Apps", symbol: nil)
@@ -116,14 +122,23 @@ struct MixerView: View {
                     .foregroundStyle(.tertiary)
                     .frame(height: 24)
             }
-            ForEach(sections.regular) { AppRow(app: $0, model: model, meters: meters) }
+            ForEach(sections.regular) { appRow($0) }
             if showHidden, !sections.hidden.isEmpty {
                 caption("Hidden", symbol: "eye.slash.fill").padding(.top, 5)
-                ForEach(sections.hidden) { AppRow(app: $0, model: model, meters: meters).opacity(0.6) }
+                ForEach(sections.hidden) { appRow($0).opacity(0.6) }
             }
             Color.clear.frame(height: 0).padding(.top, -9).id(Self.listEnd)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// An app's row and, when asked for, its equaliser under it.
+    @ViewBuilder private func appRow(_ app: AppState) -> some View {
+        let open = toneEditor == app.id && app.exclusion == nil && app.isControllable
+        AppRow(app: app, model: model, meters: meters, isEditingTone: open) {
+            toneEditor = toneEditor == app.id ? nil : app.id
+        }
+        if open { ToneEditor(app: app, model: model) }
     }
 
     private static let listEnd = "list-end"

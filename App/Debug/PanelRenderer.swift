@@ -18,6 +18,11 @@ enum PanelRenderer {
                 let view = sheet(MixerView(model: model, showHidden: hidden), radius: Glass.panelCornerRadius)
                 jobs.append((host(view, appearance, &windows), folder.appendingPathComponent("panel-\(name)\(hidden ? "-hidden" : "").png")))
             }
+            // An app's equaliser, open under its row.
+            let equalizer = sheet(
+                MixerView(model: model, equalizerOpenFor: "com.google.Chrome"), radius: Glass.panelCornerRadius
+            )
+            jobs.append((host(equalizer, appearance, &windows), folder.appendingPathComponent("panel-\(name)-equalizer.png")))
             // A short screen: the list scrolls, and asking for the hidden
             // apps brings them into view.
             let short = PanelLayout()

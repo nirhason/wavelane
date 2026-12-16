@@ -42,7 +42,12 @@ final class SampleEngine: @unchecked Sendable {
                 app("com.apple.Music", "Music", volume: 0.8, pinned: true, status: .running),
                 app("com.apple.QuickTimePlayerX", "QuickTime Player", pinned: true, playing: false, present: false),
                 app("com.apple.FaceTime", "FaceTime", exclusion: .conferencing),
-                app("com.google.Chrome", "Google Chrome", volume: 0.55, status: .running),
+                {
+                    // An equaliser in use, to show the mark on the row.
+                    var chrome = app("com.google.Chrome", "Google Chrome", volume: 0.55, status: .running)
+                    chrome.tone = Tone(equalizerOn: true, bands: [5, 4, 2, 0, -1, -1, 0, 2, 3, 4], balance: -0.2)
+                    return chrome
+                }(),
                 app("com.apple.MobileSMS", "Messages", volume: 0.7, muted: true, status: .running),
                 app("com.apple.podcasts", "Podcasts", volume: 0.4, status: .quarantined(reason: "sample")),
                 app("com.apple.Safari", "Safari", status: .running, output: "speakers"),
@@ -108,7 +113,7 @@ final class SampleEngine: @unchecked Sendable {
             case let .retryApp(id): change(id) { $0.status = .running }
             case .leaveSafeMode: snapshot.safeMode = false
             case let .setOutputPriority(list): snapshot.outputPriority = list
-            case let .setAppTone(id, tone): edit(id) { $0.tone = tone }
+            case let .setAppTone(id, tone): change(id) { $0.tone = tone }
             case let .saveProfile(name):
                 snapshot.profiles = Array(Set(snapshot.profiles + [name])).sorted()
                 snapshot.activeProfile = name

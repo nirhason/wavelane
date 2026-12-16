@@ -1,0 +1,83 @@
+import AudioEngine
+import CoreGraphics
+
+/// A band's slider: up is louder, the middle is no change.
+enum BandScale {
+    /// Closer to no change than this, in dB, is no change: the middle is
+    /// easy to come back to.
+    static let snap: Float = 0.75
+
+    /// The gain a pointer at this height means. `inset` is how far inside
+    /// the ends the thumb's travel stops.
+    static func decibels(atY y: CGFloat, height: CGFloat, inset: CGFloat) -> Float {
+        let travel = height - inset * 2
+        guard travel > 0 else { return 0 }
+        let along = min(1, max(0, (y - inset) / travel))
+        let exact = Tone.maximumDecibels * Float(1 - 2 * along)
+        if abs(exact) < snap { return 0 }
+        return (exact * 2).rounded() / 2
+    }
+
+    /// Where the thumb's centre is for this gain.
+    static func y(for decibels: Float, height: CGFloat, inset: CGFloat) -> CGFloat {
+        let travel = max(0, height - inset * 2)
+        let along = CGFloat((Tone.maximumDecibels - decibels) / (2 * Tone.maximumDecibels))
+        return inset + travel * min(1, max(0, along))
+    }
+
+    /// "125", "1k", "16k".
+    static func label(_ frequency: Float) -> String {
+        frequency >= 1000 ? "\(Int(frequency / 1000))k" : "\(Int(frequency))"
+    }
+
+    /// "+6 dB", "0 dB", "−3.5 dB".
+    static func text(_ decibels: Float) -> String {
+        guard decibels != 0 else { return "0 dB" }
+        let size = abs(decibels)
+        let number = size == size.rounded() ? String(Int(size)) : String(format: "%.1f", size)
+        return "\(decibels > 0 ? "+" : "−")\(number) dB"
+    }
+}
+
+/// The balance slider: left to right, at rest in the middle.
+enum BalanceScale {
+    static let snap: Float = 0.04
+
+    static func balance(at position: Double) -> Float {
+        let exact = Float(min(1, max(0, position)) * 2 - 1)
+        if abs(exact) < snap { return 0 }
+        return (exact * 100).rounded() / 100
+    }
+
+    static func position(of balance: Float) -> Double {
+        Double(min(1, max(-1, balance)) + 1) / 2
+    }
+
+    static func text(_ balance: Float) -> String {
+        guard balance != 0 else { return "Centre" }
+        return "\(Int((abs(balance) * 100).rounded()))% \(balance < 0 ? "left" : "right")"
+    }
+}
+
+/// A few shapes to start from. Plain ones, of our own making.
+enum TonePresets {
+    struct Preset {
+        let name: String
+        let bands: [Float]
+    }
+
+    static let all: [Preset] = [
+        Preset(name: "Flat", bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        Preset(name: "More Bass", bands: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]),
+        Preset(name: "Less Bass", bands: [-6, -5, -4, -2, 0, 0, 0, 0, 0, 0]),
+        Preset(name: "More Treble", bands: [0, 0, 0, 0, 0, 0, 2, 4, 5, 6]),
+        Preset(name: "Clear Voices", bands: [-3, -2, -1, 0, 2, 4, 4, 2, 0, -1]),
+        Preset(name: "Quiet Listening", bands: [6, 4, 2, 0, -1, -1, 0, 2, 4, 5]),
+    ]
+
+    /// The preset whose bands these are, if the equaliser is on and at one.
+    static func name(matching tone: Tone) -> String? {
+        guard tone.equalizerOn, tone.preamp == 0 else { return nil }
+        return all.first { $0.bands == tone.bands }?.name
+    }
+}

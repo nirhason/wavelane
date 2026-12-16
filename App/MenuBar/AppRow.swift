@@ -8,6 +8,9 @@ struct AppRow: View {
     let app: AppState
     let model: MixerModel
     let meters: MeterModel
+    /// Whether this app's equaliser is open under the row.
+    var isEditingTone = false
+    var onToggleTone: () -> Void = {}
 
     @State private var held = HeldValue<Float>()
 
@@ -100,6 +103,24 @@ struct AppRow: View {
         .onChange(of: app.volume) { held.engineChanged() }
 
         trailing
+        toneButton
+    }
+
+    /// Opens the equaliser and balance. In the accent colour while either
+    /// is doing something to the sound.
+    private var toneButton: some View {
+        Button(action: onToggleTone) {
+            Image(systemName: "slider.vertical.3")
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: 20, height: 20)
+                .background(Color.primary.opacity(isEditingTone ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(app.tone.isFlat ? AnyShapeStyle(.secondary) : AnyShapeStyle(Clear.accent))
+        .help(app.tone.isFlat ? "Equalizer and balance" : "Equalizer and balance (in use)")
+        .accessibilityLabel("Equalizer and balance for \(app.name)")
+        .accessibilityValue(app.tone.isFlat ? "Off" : "In use")
     }
 
     /// Always takes its place, so that the slider keeps its length when a

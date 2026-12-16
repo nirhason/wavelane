@@ -16,6 +16,8 @@ import SwiftUI
 ///     pin <app id> <0|1>
 ///     hide <app id> <0|1>
 ///     leave-safe-mode
+///     eq <app id> [ten gains in dB, comma separated]   none turns it off
+///     balance <app id> <-1...1>
 ///     output <app id> [device uid]        send an app to an output, or back
 ///     save-profile <name> / apply-profile <name> / delete-profile <name>
 ///     prefer <uid>|<uid>|…        the order of preferred outputs
@@ -63,6 +65,17 @@ final class DebugRemote {
         case "apply-profile": model.send(.applyProfile(String(line.dropFirst("apply-profile ".count))))
         case "delete-profile": model.send(.deleteProfile(String(line.dropFirst("delete-profile ".count))))
         case "prefer": model.send(.setOutputPriority(line.dropFirst("prefer".count).split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }))
+        case "eq":
+            // eq <app id> <ten gains in dB, comma separated>; none turns it off.
+            let bands = value.split(separator: ",").compactMap { Float($0.trimmingCharacters(in: .whitespaces)) }
+            var tone = model.snapshot.apps.first { $0.id == id }?.tone ?? Tone()
+            tone.equalizerOn = !bands.isEmpty
+            if !bands.isEmpty { tone.bands = Tone(bands: bands).bands }
+            model.send(.setAppTone(id, tone))
+        case "balance":
+            var tone = model.snapshot.apps.first { $0.id == id }?.tone ?? Tone()
+            tone.balance = Float(value) ?? 0
+            model.send(.setAppTone(id, tone))
         case "render": render(into: URL(fileURLWithPath: line.dropFirst("render ".count).description))
         default: break
         }
@@ -94,7 +107,7 @@ final class DebugRemote {
                 "\(app.name) [\(app.id)] volume \(app.volume) muted \(app.muted) status \(app.status) "
                     + "playing \(app.isPlaying) present \(app.isPresent) controllable \(app.isControllable) "
                     + "left alone \(app.exclusion.map { "\($0)" } ?? "no") pinned \(app.pinned) hidden \(app.hidden) "
-                    + "output \(app.outputDeviceUID ?? "its own") meter \(meter)"
+                    + "output \(app.outputDeviceUID ?? "its own") tone \(app.tone.isFlat ? "flat" : "\(app.tone.applied.bands) balance \(app.tone.balance)") meter \(meter)"
             )
         }
         try? lines.joined(separator: "\n").write(
