@@ -205,6 +205,9 @@ public actor Engine {
     private let watchdogInterval: Duration?
     private let permissionProbe: @Sendable (_ keepOwnOutputAudible: Bool) async -> CapturePermission?
     private let microphone: MicrophoneAccess
+    /// Off for an engine on settings of its own, in a measurement: the
+    /// user's virtual devices are not its to take away.
+    private let ownsDriver: Bool
     private let now: @Sendable () -> ContinuousClock.Instant
     private let ownPID: Int32
     private let broadcaster = SnapshotBroadcaster()
@@ -323,8 +326,9 @@ public actor Engine {
         watchdogInterval: Duration? = .milliseconds(500),
         permissionProbe: @escaping @Sendable (_ keepOwnOutputAudible: Bool) async -> CapturePermission? = { _ in nil },
         microphone: MicrophoneAccess = .always,
-        ownPID: Int32 = getpid(), safeMode: Bool = false
+        ownPID: Int32 = getpid(), safeMode: Bool = false, ownsDriver: Bool = true
     ) {
+        self.ownsDriver = ownsDriver
         self.safeMode = safeMode
         self.hal = hal
         self.ownPID = ownPID
@@ -1017,7 +1021,7 @@ public actor Engine {
     /// told once: what it says it was told is compared at every look. The
     /// devices then come and go like any other, with an event.
     private func tellTheDriver() {
-        guard !safeMode, !needsLook, halState.driver == .ready else { return }
+        guard ownsDriver, !safeMode, !needsLook, halState.driver == .ready else { return }
         let wanted = config.virtualDevices.filter(\.isOn).map(PublishedDevice.init)
         guard wanted != halState.publishedDevices else { return }
         do {
@@ -1171,7 +1175,7 @@ public actor Engine {
         // The answer has to be known before a session that mutes other apps
         // is started; the probe finds it out and comes back here.
         if needsPermission, permission == .notRequested, probeIsDue { startProbe(.ask) }
-        if microphonePermission == .notRequested, wanted.contains(where: \.kind.isRouting) { askForTheMicrophone() }
+        if microphonePermission == .notRequested, wanted.contains(where: \.needsMicrophone) { askForTheMicrophone() }
         plan = GraphPlanner.plan(
             config: config, snapshot: halState, permission: permission, microphone: microphonePermission,
             panelOpen: panelOpen, ownPID: ownPID,

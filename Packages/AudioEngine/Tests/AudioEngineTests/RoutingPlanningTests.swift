@@ -229,6 +229,89 @@ import Testing
         return config
     }
 
+    // MARK: Found by the second reader, 2026-12-16
+
+    /// Without the microphone the feed cannot take the app over, and it
+    /// must not be let through at full level.
+    @Test func withoutTheMicrophoneAnAppThatWasSentAwayKeepsItsVolumes() throws {
+        var config = sent(to: "dev.wavelane.virtual.a")
+        config.softwareVolume["dell"] = .init(level: 0.3, muted: false)
+        for microphone in [CapturePermission.notRequested, .requesting, .denied] {
+            let specs = plan([device(sources: [app])], config, processes: [music(on: "dell")], output: "dell", microphone: microphone)
+            #expect(specs.map(\.kind) == [.deviceVolume])
+            #expect(specs.first?.processes == [])
+            config.apps[id]?.muted = true
+            let muted = plan([device(sources: [app])], config, processes: [music(on: "dell")], output: "dell", microphone: microphone)
+            #expect(muted.first?.kind == .app)
+            #expect(muted.first?.deviceUID == "dell")
+            #expect(muted.first?.gain == 0)
+            config.apps[id]?.muted = false
+        }
+    }
+
+    @Test func nothingOpensAVirtualDeviceWithoutTheMicrophone() {
+        var config = sent(to: "dev.wavelane.virtual.a")
+        config.alsoOutputs = ["dev.wavelane.virtual.b"]
+        let virtual = [device("a", sources: []), device("b", sources: [])]
+        #expect(plan(virtual, config, microphone: .denied).allSatisfy { !$0.needsMicrophone })
+        #expect(plan(virtual, config).contains { $0.needsMicrophone })
+    }
+
+    @Test func aSingleSpeakerPlaysEveryChannel() throws {
+        let mono = DeviceInfo(
+            uid: "mono", name: "Mono", transport: .bluetooth, outputChannels: 1, inputChannels: 0, sampleRate: 48_000,
+            hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true
+        )
+        var config = Config()
+        config.virtualDevices = [device(channels: 4, sources: [], monitors: [RoutingMonitor(deviceUID: "mono", name: "", volume: 1)])]
+        var system = snapshot(config.virtualDevices)
+        system.devices.append(mono)
+        let spec = try #require(GraphPlanner.plan(config: config, snapshot: system, permission: .granted, ownPID: 1).first)
+        #expect(spec.routing?.routes == [0b1111])
+        #expect(spec.gain == 0.5)
+    }
+
+    @Test func aClosedDeviceIsClosedToAnAppWithAStripToo() {
+        var config = Config()
+        config.apps[id] = AppSettings(volume: 0.5)
+        let processes = [music(on: "dev.wavelane.virtual.a")]
+        #expect(plan([device(sources: [])], config, processes: processes).isEmpty)
+        #expect(plan([device(isOpen: true, sources: [])], config, processes: processes).map(\.kind) == [.app])
+    }
+
+    @Test func aDeviceThatAlsoPlaysAnAppItIsFedGetsItOnce() throws {
+        let virtual = [device(sources: [app])]
+        var config = Config()
+        config.alsoOutputs = ["dev.wavelane.virtual.a"]
+        let mirrored = plan(virtual, config)
+        #expect(mirrored.map(\.kind) == [.feed, .mirror])
+        #expect(mirrored.last?.processes == [10])
+        config.apps[id] = AppSettings(volume: 0.5)
+        #expect(!plan(virtual, config).contains { $0.kind == .appCopy })
+        config.alsoOutputs = []
+        config.apps[id] = AppSettings(alsoOutputs: ["dev.wavelane.virtual.a", "dell"])
+        #expect(plan(virtual, config).filter { $0.kind == .appCopy }.map(\.deviceUID) == ["dell"])
+    }
+
+    @Test func anothersLoopbackIsNotSourceAndListenerAtOnce() {
+        let loopback = DeviceInfo(
+            uid: "loop", name: "Loop", transport: .virtual, outputChannels: 2, inputChannels: 2, sampleRate: 48_000,
+            hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true
+        )
+        func input(_ uid: DeviceUID) -> RoutingSource {
+            RoutingSource(kind: .input, reference: uid, name: "", links: RoutingSource.firstLinks(channels: 2, into: 2))
+        }
+        var config = Config()
+        config.virtualDevices = [
+            device("a", sources: [input("loop")], monitors: [RoutingMonitor(deviceUID: "loop", name: "")]),
+            device("b", sources: [input("headset")], monitors: [RoutingMonitor(deviceUID: "headset", name: "")]),
+        ]
+        var system = snapshot(config.virtualDevices)
+        system.devices.append(loopback)
+        let specs = GraphPlanner.plan(config: config, snapshot: system, permission: .granted, ownPID: 1)
+        #expect(specs.map(\.kind) == [.feed, .feed, .monitor])
+    }
+
     // MARK: The streams of a session's private device
 
     @Test func streamsOfOthersAreNeverTakenForOurs() {

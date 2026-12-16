@@ -342,7 +342,7 @@ private struct RoutingMonitors: View {
     let device: VirtualDevice
 
     private var free: [DeviceInfo] {
-        routing.outputs.filter { output in !device.monitors.contains { $0.deviceUID == output.uid } }
+        routing.outputs(for: device)
     }
 
     var body: some View {
@@ -368,6 +368,13 @@ private struct RoutingMonitors: View {
             }
             ForEach(device.monitors) { monitor in
                 MonitorRow(routing: routing, device: device, monitor: monitor, free: free)
+                let twice = routing.heardTwice(on: monitor, of: device)
+                if !twice.isEmpty {
+                    Text("Heard twice here, because it also plays on this output by itself: \(twice.formatted(.list(type: .and))).")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 32)
+                }
             }
         }
     }

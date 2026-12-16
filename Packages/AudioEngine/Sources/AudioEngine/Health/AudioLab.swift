@@ -442,7 +442,8 @@ public enum AudioLab {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wavelane-lab-\(UUID().uuidString)")
         let engine = Engine(
             hal: SystemHAL(), sessions: SystemSessionBuilder(), store: ConfigStore(directory: folder),
-            permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) }
+            permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) },
+            ownsDriver: false
         )
         await engine.start()
         let groups = ProcessGrouper.groups(try SystemHAL().snapshot().processes, ownPID: getpid())
@@ -544,7 +545,8 @@ public enum AudioLab {
         defer { try? FileManager.default.removeItem(at: folder) }
         let engine = Engine(
             hal: SystemHAL(), sessions: SystemSessionBuilder(), store: ConfigStore(directory: folder),
-            permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) }
+            permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) },
+            ownsDriver: false
         )
         await engine.start()
         let groups = ProcessGrouper.groups(try SystemHAL().snapshot().processes, ownPID: getpid())

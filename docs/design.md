@@ -208,9 +208,10 @@ device it feeds. There the feed takes it over and mutes it, or it would be
 in V twice.
 
 **Two permissions.** V has an input, and macOS may ask for the microphone
-when any session on a device that has one starts. So feeds and monitors wait
-for the microphone permission as well, asked for with the first source or
-listener. While a microphone is a source, or somebody listens, macOS shows
+when any session on a device that has one starts. So everything that opens one waits
+for the microphone permission as well, asked for with the first source,
+listener or app sent there. Until it is given, the planner treats the virtual
+devices as unplugged, so nothing else changes. While a microphone is a source, or somebody listens, macOS shows
 its orange dot.
 
 **Which stream is which.** An aggregate on a device with inputs has that
@@ -219,11 +220,18 @@ out the order, compares it with what the aggregate really has, and refuses
 to run if they differ, rather than play a microphone by mistake.
 
 **Loops.** One virtual device is never offered as a source or a listener of
-another.
+another, and another maker's loopback device cannot be both a source and a
+listener of one device.
+
+**Heard twice.** An app that plays on the output where its device is listened
+to is heard there twice, a moment apart. The window says so. To hear only the
+device, mute the app in the mixer: that does not reach the device.
 
 **Installing.** The driver is the only part that is not in the app. The app
 carries two packages: one puts `WavelaneAudio.driver` in
-`/Library/Audio/Plug-Ins/HAL`, the other takes it and its saved list away.
+`/Library/Audio/Plug-Ins/HAL`, the other takes it away. The driver's list of
+devices stays behind in the audio service's own settings, which are not ours
+to edit; after a new installation the app puts it right.
 Both start the audio service again, which silences the Mac for about a
 second. The mixer works without the driver.
 

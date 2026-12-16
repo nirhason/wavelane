@@ -1,6 +1,6 @@
 /// The sessions that carry sound into the virtual devices, and out of them
 /// to whoever listens. Pure, and a part of `GraphPlanner`'s plan.
-enum RoutingPlanner {
+public enum RoutingPlanner {
     /// The virtual devices each app is a source of, connected or not at all:
     /// only where a session of its own will really carry it.
     static func feeds(config: Config, snapshot: HALSnapshot) -> [String: Set<DeviceUID>] {
@@ -47,8 +47,10 @@ enum RoutingPlanner {
             }
             for monitor in device.monitors {
                 guard let output = snapshot.device(monitor.deviceUID), output.isAlive, output.outputChannels > 0,
-                      !output.isOurs, output.sampleRate.isFinite, output.sampleRate >= 1 else { continue }
-                let gain = monitor.muted ? 0 : VolumeTaper.gain(forSlider: monitor.volume)
+                      !output.isOurs, output.sampleRate.isFinite, output.sampleRate >= 1,
+                      !goesRound(output, device) else { continue }
+                let mixedToOne = output.outputChannels == 1 && device.channels > 1
+                let gain = (monitor.muted ? 0 : VolumeTaper.gain(forSlider: monitor.volume)) * (mixedToOne ? 0.5 : 1)
                 specs.append(SessionSpec(
                     kind: .monitor, deviceUID: output.uid, sampleRate: output.sampleRate,
                     // Nothing else turns this down on that output: our own
@@ -61,7 +63,7 @@ enum RoutingPlanner {
                     sourceUID: device.uid,
                     routing: .init(
                         sourceID: device.id, inputUID: device.uid, deviceChannels: device.channels,
-                        routes: foldDown(device.channels), mutes: false
+                        routes: foldDown(device.channels, outputs: output.outputChannels), mutes: false
                     )
                 ))
             }
@@ -78,6 +80,13 @@ enum RoutingPlanner {
         }
     }
 
+    /// Another maker's loopback device gives back what is played into it:
+    /// as a source and a listener of one device it would go round for ever.
+    /// A headset that is both is no loop.
+    public static func goesRound(_ output: DeviceInfo, _ device: VirtualDevice) -> Bool {
+        output.transport == .virtual && device.sources.contains { $0.kind == .input && $0.reference == output.uid }
+    }
+
     /// For each channel of the device, the source channels that go to it.
     static func routes(_ links: Set<RouteLink>, channels: Int) -> [UInt64] {
         var routes = [UInt64](repeating: 0, count: channels)
@@ -89,7 +98,9 @@ enum RoutingPlanner {
 
     /// What is heard of a device on a pair of ears: every odd channel on the
     /// left and every even one on the right, and a single one on both.
-    static func foldDown(_ channels: Int) -> [UInt64] {
+    /// An output with one channel gets all of them.
+    static func foldDown(_ channels: Int, outputs: Int = 2) -> [UInt64] {
+        if outputs == 1 { return [(0..<min(channels, VirtualDevice.channelLimit)).reduce(0) { $0 | 1 << UInt64($1) }] }
         guard channels > 1 else { return [1, 1] }
         return [0, 1].map { side in
             stride(from: side, to: min(channels, VirtualDevice.channelLimit), by: 2).reduce(0) { $0 | 1 << UInt64($1) }

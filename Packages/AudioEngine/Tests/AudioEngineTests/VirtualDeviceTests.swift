@@ -76,6 +76,13 @@ import Testing
         #expect(VirtualDevice(id: "", name: "x").sanitized() == nil)
     }
 
+    /// The driver counts differently, and must never have to cut a name.
+    @Test func aNameOfEmojiFitsTheDriver() throws {
+        let name = try #require(VirtualDevice(id: "a", name: String(repeating: "👨‍👩‍👧‍👦", count: 64)).sanitized()?.name)
+        #expect(name.utf16.count <= 128)
+        #expect(name.allSatisfy { $0 == "👨‍👩‍👧‍👦" })
+    }
+
     /// Made smaller, a device lets go of what no longer fits.
     @Test func connectionsToChannelsThatAreGoneAreLetGo() throws {
         var device = full

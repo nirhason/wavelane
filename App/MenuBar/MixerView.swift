@@ -130,7 +130,8 @@ struct MixerView: View {
                 )
                 EndpointRow(
                     title: "Sound Effects", isInput: false,
-                    devices: model.systemOutputs(keeping: snapshot.systemOutputUID), selected: model.device(snapshot.systemOutputUID),
+                    // macOS plays no sound effects into a virtual device.
+                    devices: model.outputDevices(keeping: snapshot.systemOutputUID).filter { !$0.isOurs }, selected: model.device(snapshot.systemOutputUID),
                     state: model.alertVolume.state,
                     onSelect: { model.send(.selectDevice($0, role: .systemOutput)) },
                     onChooseDevices: onShowDevices,

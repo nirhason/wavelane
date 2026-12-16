@@ -79,6 +79,8 @@ public struct VirtualDevice: Codable, Sendable, Equatable, Identifiable {
     public static let limit = 16
     public static let channelLimit = 64
     public static let nameLimit = 64
+    /// The same in the driver's count, where one emoji can be eleven.
+    static let nameLimitUTF16 = 128
     /// What the driver runs every one of them at.
     public static let sampleRate = 48_000.0
 
@@ -127,7 +129,8 @@ public struct VirtualDevice: Codable, Sendable, Equatable, Identifiable {
     public func sanitized() -> VirtualDevice? {
         guard !id.isEmpty, id.utf8.count <= 64 else { return nil }
         var copy = self
-        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.nameLimit))
+        var trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.nameLimit))
+        while trimmed.utf16.count > Self.nameLimitUTF16 { trimmed.removeLast() }
         copy.name = trimmed.isEmpty ? "Virtual Device" : trimmed
         copy.channels = min(Self.channelLimit, max(1, channels))
         var seen: Set<String> = []

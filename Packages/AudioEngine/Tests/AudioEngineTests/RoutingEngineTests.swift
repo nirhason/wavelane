@@ -183,6 +183,20 @@ import Testing
         #expect(rig.running.count == 2)
     }
 
+    /// Sending an app to a virtual device opens it as well.
+    @Test func theMicrophoneIsAskedForWhenAnAppIsSentToADevice() async {
+        let microphone = Microphone(.notRequested)
+        let rig = Rig(microphone: microphone.access)
+        await rig.engine.start()
+        await rig.engine.apply(.setVirtualDevice(VirtualDevice(id: "a", name: "Empty")))
+        await rig.settle()
+        await rig.engine.apply(.setAppOutput("com.apple.Music", "dev.wavelane.virtual.a"))
+        await rig.settle()
+        await rig.engine.waitForMicrophone()
+        #expect(microphone.asked == 1)
+        #expect(rig.running.map(\.deviceUID) == ["dev.wavelane.virtual.a"])
+    }
+
     @Test func refusedTheMicrophoneIsNoticedWhenItIsGivenLater() async {
         let microphone = Microphone(.notRequested, answer: false)
         let rig = Rig(microphone: microphone.access)

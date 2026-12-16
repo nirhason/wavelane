@@ -77,10 +77,15 @@ public enum GraphPlanner {
             let target = redirectTarget(settings, from: source, in: snapshot)
             guard let device = target ?? source, device.supportsAppSessions else { continue }
 
+            let fed = feeds[group.bundleID] ?? []
+            // An app that chose a closed virtual device by itself is not
+            // let in, and a strip there would be: it is ours.
+            let isShutOut = target == nil && config.virtualDevices.contains { $0.uid == device.uid && !$0.isOpen }
             let muter = AudibilityArbiter.muter(
                 place: device,
-                wantsStrip: settings.changesSound || target != nil || keeping.contains(group.bundleID),
-                feeds: feeds[group.bundleID] ?? []
+                wantsStrip: !isShutOut
+                    && (settings.changesSound || target != nil || keeping.contains(group.bundleID)),
+                feeds: fed
             )
             muters[group.bundleID] = muter
             // Silenced where it plays, by a strip or by its way into a
@@ -98,7 +103,8 @@ public enum GraphPlanner {
                 // The mirrors already carry it to the others.
                 isOnMain ? own.filter { output in !repeating.contains { $0.uid == output.uid } } : own
             }
-            for place in places {
+            // A device it feeds has it already.
+            for place in places where !fed.contains(place.uid) {
                 copies.append(SessionSpec(
                     kind: .appCopy, deviceUID: place.uid, sampleRate: place.sampleRate,
                     gain: (settings.muted ? 0 : BoostMapping.gain(forVolume: settings.volume))
@@ -158,10 +164,11 @@ public enum GraphPlanner {
             config: config, snapshot: snapshot, groups: groups, muters: muters
         ) + meters
         for place in repeating {
+            let feeding = groups.filter { feeds[$0.bundleID]?.contains(place.uid) == true }.flatMap(\.pids)
             specs.append(SessionSpec(
                 kind: .mirror, deviceUID: place.uid, sampleRate: place.sampleRate,
                 gain: softwareGain(of: place, config: config, inUse: false),
-                processes: leftOutOfMirrors.sorted(), outputTone: outputTone(of: place, config: config),
+                processes: Set(leftOutOfMirrors + feeding).sorted(), outputTone: outputTone(of: place, config: config),
                 correction: correction(of: place, config: config), sourceUID: main?.uid
             ))
         }
@@ -182,7 +189,9 @@ public enum GraphPlanner {
     ///
     /// A virtual device has an input, and opening a device that has one may
     /// have the system ask for the microphone while the sound is starting.
-    /// So everything that belongs to one waits for that permission too.
+    /// So until that permission is there the virtual devices are planned for
+    /// as if they were unplugged: an app that was sent to one stays where it
+    /// plays, with its own volume and the output's.
     public static func plan(
         config: Config, snapshot: HALSnapshot, permission: CapturePermission,
         microphone: CapturePermission = .granted,
@@ -190,10 +199,12 @@ public enum GraphPlanner {
         keepingOutputs: Set<DeviceUID> = []
     ) -> [SessionSpec] {
         guard permission == .granted else { return [] }
+        var snapshot = snapshot
+        if microphone != .granted { snapshot.devices.removeAll(where: \.isOurs) }
         return wants(
             config: config, snapshot: snapshot, panelOpen: panelOpen, ownPID: ownPID,
             keeping: keeping, keepingOutputs: keepingOutputs
-        ).filter { !$0.kind.isRouting || microphone == .granted }
+        )
     }
 
     /// The equaliser and balance of an output, as they are heard; flat for

@@ -193,6 +193,16 @@ import Testing
         #expect(offered())
     }
 
+    @Test func saysWhenASourceIsHeardTwice() async throws {
+        let routing = await ready()
+        let stream = try #require(routing.devices.first)
+        // In the sample Music plays on the AirPods, where the device is heard.
+        #expect(routing.heardTwice(on: stream.monitors[0], of: stream) == ["Music"])
+        var elsewhere = stream.monitors[0]
+        elsewhere.deviceUID = "speakers"
+        #expect(routing.heardTwice(on: elsewhere, of: stream).isEmpty)
+    }
+
     @Test func theEditorIsRemembered() async {
         let name = "routing-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!

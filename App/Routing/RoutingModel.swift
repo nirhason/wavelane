@@ -225,6 +225,26 @@ final class RoutingModel {
     var outputs: [DeviceInfo] { mixer.outputDevices(keeping: nil).filter { !$0.isOurs } }
     var apps: [AppState] { mixer.snapshot.apps.filter { !$0.hidden } }
 
+    /// The outputs this device can be listened to on.
+    func outputs(for device: VirtualDevice) -> [DeviceInfo] {
+        outputs.filter { output in
+            !device.monitors.contains { $0.deviceUID == output.uid } && !RoutingPlanner.goesRound(output, device)
+        }
+    }
+
+    /// The sources that are heard on this output anyway, where they play by
+    /// themselves: with the device listened to there, they are heard twice.
+    func heardTwice(on monitor: RoutingMonitor, of device: VirtualDevice) -> [String] {
+        guard device.isOn, !monitor.muted else { return [] }
+        let snapshot = mixer.snapshot
+        return device.sources.filter { source in
+            guard source.kind == .app, !source.muted, !source.links.isEmpty,
+                  let app = snapshot.apps.first(where: { $0.id == source.reference }),
+                  app.isPresent, !app.muted else { return false }
+            return (app.outputDeviceUID ?? snapshot.output.deviceUID) == monitor.deviceUID
+        }.map(\.name)
+    }
+
     // MARK: Levels
 
     private var meters: MeterModel { mixer.routingMeters }

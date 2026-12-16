@@ -77,6 +77,12 @@ public struct SessionSpec: Sendable, Equatable {
     /// virtual device that is listened to.
     public let sourceUID: DeviceUID?
 
+    /// Whether it opens a device with an input of its own, for which macOS
+    /// wants the microphone permission. A meter opens no output.
+    var needsMicrophone: Bool {
+        kind.isRouting || (kind != .meter && deviceUID.hasPrefix(VirtualDevice.uidPrefix))
+    }
+
     /// For a feed and a monitor, and only for them.
     public var routing: Routing?
 
