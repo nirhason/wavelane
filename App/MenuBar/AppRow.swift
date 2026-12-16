@@ -19,6 +19,9 @@ struct AppRow: View {
     private var isBoosted: Bool { volume > 1 }
     private var note: AppRowNote? { AppRowNote(app) }
     private var isDimmed: Bool { app.muted || note != nil || !app.isPresent }
+    private var also: AlsoOutputChoices {
+        model.alsoOutputs(app.alsoOutputs, first: app.outputDeviceUID ?? model.snapshot.output.deviceUID)
+    }
     private var outputs: AppOutputChoices { AppOutputChoices(app: app, devices: model.outputDevices(keeping: app.outputDeviceUID)) }
 
     var body: some View {
@@ -41,7 +44,7 @@ struct AppRow: View {
                     .font(.system(size: 12.5))
                 // Only an app sent somewhere of its own says where: the rest
                 // play on the output named at the top of the panel.
-                if note == nil, let place = outputs.ownPlace {
+                if note == nil, let place = outputs.place(and: also.playing) {
                     Text(place)
                         .font(.system(size: 10))
                         .foregroundStyle(outputs.isAway ? Clear.faint : Clear.accentText)
@@ -176,6 +179,7 @@ struct AppRow: View {
                     .disabled(!item.isAvailable)
                 }
             }
+            AlsoOutputsMenu(choices: also) { model.send(.setAppAlsoOutputs(app.id, $0)) }
         } label: {
             Group {
                 if choices.isAway {
@@ -184,7 +188,7 @@ struct AppRow: View {
                     OutputSymbol(kind: device?.outputKind ?? .speakers, isBluetooth: device?.transport == .bluetooth)
                 }
             }
-            .foregroundStyle(app.outputDeviceUID == nil || choices.isAway ? Clear.quiet : Clear.accent)
+            .foregroundStyle((app.outputDeviceUID == nil && also.playing.isEmpty) || choices.isAway ? Clear.quiet : Clear.accent)
             .frame(width: 24, height: 22)
             .contentShape(.rect)
         }

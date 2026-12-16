@@ -67,6 +67,7 @@ final class SampleEngine: @unchecked Sendable {
             safeMode: safeMode
         )
         snapshot.outputToneAvailable = !safeMode
+        snapshot.alsoOutputs = ["bt-speaker"]
         snapshot.corrections = ["headphones": HeadphoneCorrection(
             name: "Sony WH-1000XM5", preamp: -6.2, filters: [.init(kind: .lowShelf, frequency: 105, gain: -4, q: 0.7)]
         )]

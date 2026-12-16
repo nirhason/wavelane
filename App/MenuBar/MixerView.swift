@@ -28,9 +28,13 @@ struct MixerView: View {
     }
     private var outputToneOpen: Bool { openEditor == ToneEditorChoice.output }
 
-    /// The list gives up the room that the output's equaliser takes.
+    private var also: AlsoOutputChoices { model.alsoOutputs(snapshot.alsoOutputs, first: snapshot.output.deviceUID) }
+
+    /// The list gives up the room that the output's equaliser takes, and
+    /// the outputs that play along.
     private var listHeight: CGFloat {
-        max(PanelMetrics.minimumListHeight, layout.maxListHeight - (outputToneOpen ? Self.outputToneHeight + 12 : 0))
+        max(PanelMetrics.minimumListHeight, layout.maxListHeight - (outputToneOpen ? Self.outputToneHeight + 12 : 0)
+            - CGFloat(snapshot.safeMode ? 0 : also.playing.count) * (AlsoPlayingRow.height + 12))
     }
 
     /// What opens under the Output row.
@@ -53,6 +57,7 @@ struct MixerView: View {
         // Inside the animations, so that the sheet and what is on it move as one.
         .modifier(PanelSheet(onGlass: onGlass))
         .animation(reduceMotion ? nil : Glass.transition, value: openEditor)
+        .animation(reduceMotion ? nil : Glass.transition, value: also.playing.map(\.uid))
         .animation(reduceMotion ? nil : Glass.transition, value: showHidden)
         .animation(reduceMotion ? nil : Glass.transition, value: layout.isAddingApp)
         .animation(reduceMotion ? nil : Glass.transition, value: snapshot.apps.map { "\($0.id)\($0.pinned)\($0.hidden)" })
@@ -79,6 +84,7 @@ struct MixerView: View {
                         sendLevel(.setOutputLevel(level, of: output), key: "output", final: final)
                     },
                     onMute: { [output = snapshot.output.deviceUID] in model.send(.setOutputMuted($0, of: output)) },
+                    also: snapshot.safeMode ? nil : (also, { model.send(.setAlsoOutputs($0)) }),
                     tone: snapshot.outputToneAvailable ? (
                         inUse: snapshot.outputTone.isSwitchedOn
                             || snapshot.output.deviceUID.flatMap { snapshot.corrections[$0] }?.isHeard ?? false,
@@ -109,6 +115,9 @@ struct MixerView: View {
                     .transition(.reveal)
                 }
                 outputNotice
+                if !snapshot.safeMode {
+                    ForEach(also.playing) { device in alsoPlaying(device).transition(.opacity) }
+                }
                 EndpointRow(
                     title: "Input", isInput: true,
                     devices: model.inputDevices(keeping: snapshot.input.deviceUID), selected: model.device(snapshot.input.deviceUID),
@@ -156,6 +165,17 @@ struct MixerView: View {
 
             footer
         }
+    }
+
+    private func alsoPlaying(_ device: DeviceInfo) -> some View {
+        AlsoPlayingRow(
+            device: device, state: snapshot.outputVolumes.first { $0.deviceUID == device.uid },
+            isStopped: snapshot.alsoOutputsStopped.contains(device.uid),
+            onLevel: { sendLevel(.setVolume($0, of: device.uid), key: "also:\(device.uid)", final: $1) },
+            onMute: { model.send(.toggleMute(of: device.uid)) },
+            onRetry: { model.send(.retrySoftwareVolume) },
+            onRemove: { model.send(.setAlsoOutputs(also.toggling(device.uid))) }
+        )
     }
 
     private func sendLevel(_ command: EngineCommand, key: String, final: Bool) {

@@ -104,7 +104,7 @@ final class MixerModel {
         shown.apps = AppPresentation.rows(shown.apps, running: runningApps?.identifiers ?? [], name: AppNames.installed)
         // Not among what the volume keys can be put on either.
         shown.outputVolumes.removeAll { volume in
-            volume.deviceUID.map { $0 != shown.output.deviceUID && hiddenDevices.contains($0) } ?? false
+            volume.deviceUID.map { $0 != shown.output.deviceUID && !shown.alsoOutputs.contains($0) && hiddenDevices.contains($0) } ?? false
         }
         volumeKeys.notePlaying(shown.apps)
         guard shown != snapshot else { return }
@@ -151,6 +151,15 @@ final class MixerModel {
     /// The outputs to offer where `used` is the one chosen now.
     func outputDevices(keeping used: DeviceUID?) -> [DeviceInfo] {
         hiddenDevices.offered(snapshot.devices.filter { $0.outputChannels > 0 }, keeping: used)
+    }
+
+    /// The outputs that can play along with `first`: those offered, and any
+    /// that does already.
+    func alsoOutputs(_ chosen: [DeviceUID], first: DeviceUID?) -> AlsoOutputChoices {
+        AlsoOutputChoices(
+            chosen: chosen,
+            devices: snapshot.devices.filter { chosen.contains($0.uid) || !hiddenDevices.contains($0.uid) }, first: first
+        )
     }
 
     func inputDevices(keeping used: DeviceUID?) -> [DeviceInfo] {

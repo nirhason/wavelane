@@ -27,6 +27,13 @@ struct AppOutputChoices {
     /// wherever it would by itself.
     var ownPlace: String? { chosenDevice?.name ?? (isAway ? "Not connected" : nil) }
 
+    /// The same with the outputs it plays on besides: "Kitchen + 1".
+    func place(and also: [DeviceInfo]) -> String? {
+        guard let first = also.first else { return ownPlace }
+        guard let ownPlace else { return also.count == 1 ? "+ \(first.name)" : "+ \(also.count) outputs" }
+        return "\(ownPlace) + \(also.count)"
+    }
+
     init(app: AppState, devices: [DeviceInfo]) {
         let chosen = app.outputDeviceUID
         let usable = devices.filter(\.supportsAppSessions)

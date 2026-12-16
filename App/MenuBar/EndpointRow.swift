@@ -15,6 +15,8 @@ struct EndpointRow: View {
     var onChooseDevices: () -> Void = {}
     var onLevel: (Float, _ final: Bool) -> Void = { _, _ in }
     var onMute: (Bool) -> Void = { _ in }
+    /// The outputs that can play along with this one; nil where none can.
+    var also: (choices: AlsoOutputChoices, onChange: ([DeviceUID]) -> Void)?
     /// The output's own equaliser and balance; nil where there is none to
     /// open (the input, an output that cannot have one).
     var tone: (inUse: Bool, isEditing: Bool, onToggle: () -> Void)?
@@ -92,6 +94,7 @@ struct EndpointRow: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
+            if let also { AlsoOutputsMenu(choices: also.choices, onChange: also.onChange) }
             Divider()
             Button("Edit This List…", action: onChooseDevices)
         } label: {

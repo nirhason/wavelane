@@ -277,11 +277,12 @@ private struct CorrectionSection: View {
         } footer: {
             Text("Evens out the sound of your model of headphones. Find the model on [autoeq.app](https://autoeq.app), download its ParametricEQ file and import it here.")
                 .settingsNote()
-        }
-        .alert("This file cannot be used", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(problem ?? "")
+                // Here and not on the section, which would lose its shape to it.
+                .alert("This file cannot be used", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+                    Button("OK") {}
+                } message: {
+                    Text(problem ?? "")
+                }
         }
     }
 
