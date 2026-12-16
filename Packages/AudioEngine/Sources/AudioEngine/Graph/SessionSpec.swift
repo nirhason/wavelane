@@ -20,6 +20,36 @@ public struct SessionSpec: Sendable, Equatable {
         /// The same for everything that plays to the output in use, except
         /// the apps that have a copy of their own.
         case mirror
+        /// One source of a virtual device, an app or an input, into that device.
+        case feed
+        /// A virtual device, listened to on an output.
+        case monitor
+
+        /// Whether it belongs to a virtual device, and not to the mixer.
+        var isRouting: Bool { self == .feed || self == .monitor }
+    }
+
+    /// What sets a session of a virtual device apart.
+    public struct Routing: Sendable, Equatable {
+        /// The source, or for a monitor the device that is listened to.
+        public let sourceID: String
+        /// The input that is read; nil for an app, which is tapped.
+        public let inputUID: DeviceUID?
+        /// How many channels the virtual device has.
+        public let deviceChannels: Int
+        /// For each channel that is played, the channels that go to it: bit
+        /// n for channel n. Applied live.
+        public var routes: [UInt64]
+        /// Whether the app is silenced where it plays by itself.
+        public let mutes: Bool
+
+        public init(sourceID: String, inputUID: DeviceUID?, deviceChannels: Int, routes: [UInt64], mutes: Bool) {
+            self.sourceID = sourceID
+            self.inputUID = inputUID
+            self.deviceChannels = deviceChannels
+            self.routes = routes
+            self.mutes = mutes
+        }
     }
 
     public let kind: Kind
@@ -43,14 +73,19 @@ public struct SessionSpec: Sendable, Equatable {
     /// connected there. Only one that is heard. Applied live.
     public var correction: HeadphoneCorrection?
 
-    /// For a mirror: the output whose sound it repeats.
+    /// For a mirror: the output whose sound it repeats. For a monitor: the
+    /// virtual device that is listened to.
     public let sourceUID: DeviceUID?
+
+    /// For a feed and a monitor, and only for them.
+    public var routing: Routing?
 
     public init(
         kind: Kind, deviceUID: DeviceUID, sampleRate: Double, gain: Float,
         appID: String? = nil, processes: [Int32] = [], tone: Tone = Tone(), outputTone: Tone = Tone(),
-        correction: HeadphoneCorrection? = nil, sourceUID: DeviceUID? = nil
+        correction: HeadphoneCorrection? = nil, sourceUID: DeviceUID? = nil, routing: Routing? = nil
     ) {
+        self.routing = routing
         self.sourceUID = sourceUID
         self.correction = correction
         self.tone = tone
@@ -69,6 +104,10 @@ public struct SessionSpec: Sendable, Equatable {
     public var identity: String {
         // Never trap on a rate a driver made up (NaN, infinity).
         let rate = Int(exactly: sampleRate.rounded()) ?? 0
+        if let routing {
+            let size = "\(routing.deviceChannels)ch\(routing.mutes ? "+mute" : "")"
+            return "\(subject):\(size):\(rate)"
+        }
         if let sourceUID { return "\(kind.rawValue):\(sourceUID)>\(deviceUID):\(rate)" }
         guard let appID else { return "\(kind.rawValue):\(deviceUID):\(rate)" }
         return "\(kind.rawValue):\(appID)@\(deviceUID):\(rate)"
@@ -77,7 +116,8 @@ public struct SessionSpec: Sendable, Equatable {
     /// What the session is about, whatever device or rate it runs at. A new
     /// spec with the subject of a running session replaces that session.
     var subject: String {
-        kind == .appCopy ? "\(kind.rawValue):\(appID ?? "")@\(deviceUID)" : "\(kind.rawValue):\(appID ?? deviceUID)"
+        if let routing { return "\(kind.rawValue):\(routing.sourceID)>\(deviceUID)" }
+        return kind == .appCopy ? "\(kind.rawValue):\(appID ?? "")@\(deviceUID)" : "\(kind.rawValue):\(appID ?? deviceUID)"
     }
 }
 
@@ -127,6 +167,8 @@ public protocol RunningSession: Sendable {
     func setOutputTone(_ tone: Tone)
     /// Changes the correction of the session's output.
     func setCorrection(_ correction: HeadphoneCorrection?)
+    /// Changes the connections of a session of a virtual device.
+    func setRoutes(_ routes: [UInt64])
     /// Replaces the spec's process list on the running session, without a rebuild.
     func setProcesses(_ processes: [Int32])
     func health() -> SessionHealth

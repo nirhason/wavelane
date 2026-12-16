@@ -78,14 +78,18 @@ public struct DeviceInfo: Sendable, Equatable, Identifiable {
     ///
     /// The same caution as for software volume: an output that also has
     /// inputs waits until the place of the tap among them has been measured.
+    ///
+    /// Our own virtual devices have inputs and are known: their one input
+    /// stream comes first and the tap after it (spike 14).
     public var supportsAppSessions: Bool {
-        isAlive && outputChannels > 0 && inputChannels == 0 && sampleRate.isFinite && sampleRate >= 1
+        isAlive && outputChannels > 0 && (inputChannels == 0 || isOurs) && sampleRate.isFinite && sampleRate >= 1
     }
 
     /// Whether the output can be given an equaliser and balance of its
     /// own. That takes a session of ours on it, whether or not it has a
-    /// volume of its own; the same caution about inputs applies.
-    public var supportsOutputTone: Bool { supportsAppSessions }
+    /// volume of its own; the same caution about inputs applies. A virtual
+    /// device passes on what it gets.
+    public var supportsOutputTone: Bool { supportsAppSessions && !isOurs }
 }
 
 /// The app a helper process works for.
@@ -159,6 +163,9 @@ public struct HALSnapshot: Sendable, Equatable {
     public var devicesWithOtherOutput: Set<DeviceUID>
     /// Every process that has audio open, this app's own included.
     public var processes: [AudioProcess]
+    /// The audio driver, and the virtual devices it was last told to have.
+    public var driver: DriverState = .missing
+    public var publishedDevices: [PublishedDevice] = []
 
     public init(
         devices: [DeviceInfo] = [],

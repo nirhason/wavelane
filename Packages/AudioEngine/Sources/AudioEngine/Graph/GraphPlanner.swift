@@ -47,11 +47,20 @@ public enum GraphPlanner {
         var meters: [SessionSpec] = []
         var leftOutOfDeviceTap: [Int32] = []
 
-        for group in ProcessGrouper.groups(snapshot.processes, ownPID: ownPID) {
+        let groups = ProcessGrouper.groups(snapshot.processes, ownPID: ownPID)
+        let feeds = RoutingPlanner.feeds(config: config, snapshot: snapshot)
+        var muters: [String: AudibilityArbiter.Muter] = [:]
+
+        for group in groups {
             let settings = config.apps[group.bundleID] ?? AppSettings()
             // Where the app plays by itself, and where the user sent it.
             let source = outputDevice(of: group, in: snapshot)
             if isExcluded(group.bundleID, settings) {
+                // Left alone in the mixer, and routed all the same when the
+                // user says so: that does not touch what it plays itself.
+                muters[group.bundleID] = AudibilityArbiter.muter(
+                    place: source, wantsStrip: false, feeds: feeds[group.bundleID] ?? []
+                )
                 // An app that is left alone follows the output's volume
                 // where that volume is ours, or it would play at full
                 // level. Where the output has a volume of its own, our
@@ -68,7 +77,15 @@ public enum GraphPlanner {
             let target = redirectTarget(settings, from: source, in: snapshot)
             guard let device = target ?? source, device.supportsAppSessions else { continue }
 
-            let hasStrip = settings.changesSound || target != nil || keeping.contains(group.bundleID)
+            let muter = AudibilityArbiter.muter(
+                place: device,
+                wantsStrip: settings.changesSound || target != nil || keeping.contains(group.bundleID),
+                feeds: feeds[group.bundleID] ?? []
+            )
+            muters[group.bundleID] = muter
+            // Silenced where it plays, by a strip or by its way into a
+            // virtual device: the output's own sessions leave it out.
+            let hasStrip = muter != nil
             // A mirror would repeat the app as it was before its strip: an
             // app with a strip is repeated by copies of its own.
             if hasStrip { leftOutOfMirrors += group.pids }
@@ -98,6 +115,9 @@ public enum GraphPlanner {
                     // output's own tap must not carry it as well.
                     leftOutOfDeviceTap += group.pids
                 }
+                // Its way into the virtual device is planned with the rest
+                // of them, below.
+                if case .feed = muter { continue }
                 // The output's own tone, like its volume, is the strip's to
                 // apply: on the output the app was sent to, where nothing
                 // else would, and on the output in use, whose own tap the
@@ -134,7 +154,9 @@ public enum GraphPlanner {
 
         // Copies first: the mirrors let go of an app as soon as anything new
         // runs, and its copy has to be there by then.
-        var specs = copies + strips + meters
+        var specs = copies + strips + RoutingPlanner.wants(
+            config: config, snapshot: snapshot, groups: groups, muters: muters
+        ) + meters
         for place in repeating {
             specs.append(SessionSpec(
                 kind: .mirror, deviceUID: place.uid, sampleRate: place.sampleRate,
@@ -157,8 +179,13 @@ public enum GraphPlanner {
     /// The sessions to run now. A refused tap starts normally and delivers
     /// silence while muting what it taps, so nothing runs until the
     /// permission is known to be granted.
+    ///
+    /// A virtual device has an input, and opening a device that has one may
+    /// have the system ask for the microphone while the sound is starting.
+    /// So everything that belongs to one waits for that permission too.
     public static func plan(
         config: Config, snapshot: HALSnapshot, permission: CapturePermission,
+        microphone: CapturePermission = .granted,
         panelOpen: Bool = false, ownPID: Int32 = getpid(), keeping: Set<String> = [],
         keepingOutputs: Set<DeviceUID> = []
     ) -> [SessionSpec] {
@@ -166,7 +193,7 @@ public enum GraphPlanner {
         return wants(
             config: config, snapshot: snapshot, panelOpen: panelOpen, ownPID: ownPID,
             keeping: keeping, keepingOutputs: keepingOutputs
-        )
+        ).filter { !$0.kind.isRouting || microphone == .granted }
     }
 
     /// The equaliser and balance of an output, as they are heard; flat for

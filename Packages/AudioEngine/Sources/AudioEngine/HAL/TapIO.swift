@@ -12,7 +12,10 @@ public enum SessionError: Error, Equatable, Sendable {
     case hal(HALError)
 }
 
-/// One tap + one private aggregate device + one IOProc driving one `sc_strip`.
+/// What a session reads: one tap, or the inputs of a device.
+///
+/// One of those + one private aggregate device + one IOProc driving one
+/// `sc_strip`.
 ///
 /// The aggregate's clock is the real output device, so the IOProc runs on that
 /// device's IO thread: it reads the tapped audio as input and writes the
@@ -28,7 +31,7 @@ final class TapIO: @unchecked Sendable {
     /// Noted before the first object is made.
     private let epoch = ServiceEpoch.current
     private var strip: OpaquePointer?
-    private let description: CATapDescription
+    private let description: CATapDescription?
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     /// Made afresh for every aggregate, so it can name no other.
@@ -36,8 +39,18 @@ final class TapIO: @unchecked Sendable {
     private var ioProcID: AudioDeviceIOProcID?
     private var running = false
     private var gain: Float = 1
+    /// How many input streams the aggregate has, and which are read.
+    private var streams = 0
+    private var own = 0..<0
 
-    init(tap: CATapDescription, name: String, outputDeviceUID: DeviceUID?, sampleRate: Double) throws {
+    /// - tap: what is tapped; nil for a session that reads a device.
+    /// - inputDeviceUID: the device whose inputs are read instead.
+    /// - routes: the connections, for a session that has any. See
+    ///   `setRoutes`.
+    init(
+        tap: CATapDescription?, name: String, outputDeviceUID: DeviceUID?, inputDeviceUID: DeviceUID? = nil,
+        sampleRate: Double, routes: [UInt64]? = nil
+    ) throws {
         description = tap
         aggregateUID = "\(name).\(UUID().uuidString)"
         if let outputDeviceUID {
@@ -59,37 +72,52 @@ final class TapIO: @unchecked Sendable {
             }
         }
 
-        tap.name = name
-        tap.uuid = UUID()
-        tap.isPrivate = true
+        tap?.name = name
+        tap?.uuid = UUID()
+        tap?.isPrivate = true
 
         do {
-            try Self.check(AudioHardwareCreateProcessTap(tap, &tapID), "create tap")
-            let tapFormat = try Self.wrap {
-                try AudioObject.get(tapID, AudioObject.address(kAudioTapPropertyFormat), default: AudioStreamBasicDescription())
-            }
-            guard Self.isInterleavedFloat32(tapFormat) else {
-                throw SessionError.unsupportedFormat("tap is not interleaved Float32")
+            var tapChannels = 0
+            if let tap {
+                try Self.check(AudioHardwareCreateProcessTap(tap, &tapID), "create tap")
+                let tapFormat = try Self.wrap {
+                    try AudioObject.get(tapID, AudioObject.address(kAudioTapPropertyFormat), default: AudioStreamBasicDescription())
+                }
+                guard Self.isInterleavedFloat32(tapFormat) else {
+                    throw SessionError.unsupportedFormat("tap is not interleaved Float32")
+                }
+                tapChannels = Int(tapFormat.mChannelsPerFrame)
             }
             let description = Self.aggregateDescription(
-                uid: aggregateUID, name: name, outputDeviceUID: outputDeviceUID, tapUUID: tap.uuid
+                uid: aggregateUID, name: name, outputDeviceUID: outputDeviceUID, inputDeviceUID: inputDeviceUID, tapUUID: tap?.uuid
             )
             try Self.check(AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregateID), "create aggregate")
-            // The audio callback reads the first input stream and takes it
-            // for the tap. An output device that brings inputs of its own
-            // would put a microphone there, to be played through the
-            // speakers: refuse to run rather than find out (spike 14).
-            let inputStreams = (try? AudioObject.getArray(
-                aggregateID, AudioObject.address(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput),
-                of: AudioObjectID.self
-            )) ?? []
-            guard inputStreams.count <= 1 else {
-                throw SessionError.unsupportedFormat("\(inputStreams.count) input streams where only the tap belongs")
+            // The audio callback is told which input streams are its own.
+            // An output device that brings inputs of its own puts a
+            // microphone ahead of them, to be played through the speakers
+            // if they were mixed up: where the streams are not what they
+            // should be, refuse to run rather than find out (spike 14).
+            let layout = StreamLayout(
+                ofOutput: outputDeviceUID.map(Self.inputStreamChannels) ?? [],
+                ofInput: inputDeviceUID.map(Self.inputStreamChannels) ?? [], tap: tap == nil ? nil : tapChannels
+            )
+            streams = layout.channels.count
+            own = layout.own
+            let found = Self.settledInputStreams(of: aggregateID, expecting: layout.channels)
+            guard layout.accepts(found) else {
+                throw SessionError.unsupportedFormat("input streams of \(found) channels instead of \(layout.channels)")
             }
             guard let strip = sc_strip_create(sampleRate) else {
                 throw SessionError.hal(HALError(operation: "create strip", status: -1))
             }
             self.strip = strip
+            sc_strip_set_input_streams(strip, UInt32(own.lowerBound), UInt32(own.count))
+            if let routes {
+                guard sc_strip_use_matrix(strip) else {
+                    throw SessionError.hal(HALError(operation: "create matrix", status: -1))
+                }
+                sc_strip_set_matrix(strip, routes, UInt32(routes.count))
+            }
         } catch {
             stop()
             throw error
@@ -100,26 +128,87 @@ final class TapIO: @unchecked Sendable {
 
     /// With an output device, the dictionary the M0 spike validated on
     /// macOS 27. Without one, the tap alone.
+    ///
+    /// An input device joins after the output device, which stays the
+    /// clock: its drift is made up for, as the tap's is.
     static func aggregateDescription(
-        uid: String, name: String, outputDeviceUID: DeviceUID?, tapUUID: UUID
+        uid: String, name: String, outputDeviceUID: DeviceUID?, inputDeviceUID: DeviceUID? = nil, tapUUID: UUID?
     ) -> [String: Any] {
         var description: [String: Any] = [
             kAudioAggregateDeviceUIDKey: uid,
             kAudioAggregateDeviceNameKey: name,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceTapListKey: [[
+        ]
+        if let tapUUID {
+            description[kAudioAggregateDeviceTapAutoStartKey] = true
+            description[kAudioAggregateDeviceTapListKey] = [[
                 kAudioSubTapUIDKey: tapUUID.uuidString,
                 kAudioSubTapDriftCompensationKey: true,
-            ]],
-        ]
+            ] as [String: Any]]
+        }
         if let outputDeviceUID {
             description[kAudioAggregateDeviceMainSubDeviceKey] = outputDeviceUID
             description[kAudioAggregateDeviceClockDeviceKey] = outputDeviceUID
-            description[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: outputDeviceUID]]
+            var members: [[String: Any]] = [[kAudioSubDeviceUIDKey: outputDeviceUID]]
+            if let inputDeviceUID {
+                members.append([kAudioSubDeviceUIDKey: inputDeviceUID, kAudioSubDeviceDriftCompensationKey: true])
+            }
+            description[kAudioAggregateDeviceSubDeviceListKey] = members
         }
         return description
+    }
+
+    /// The channels of each input stream of a device, in order.
+    private static func inputStreamChannels(_ device: AudioObjectID) -> [Int] {
+        let streams = (try? AudioObject.getArray(
+            device, AudioObject.address(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput),
+            of: AudioObjectID.self
+        )) ?? []
+        return streams.map { stream in
+            let format = try? AudioObject.get(
+                stream, AudioObject.address(kAudioStreamPropertyVirtualFormat), default: AudioStreamBasicDescription()
+            )
+            return Int(format?.mChannelsPerFrame ?? 0)
+        }
+    }
+
+    private static func inputStreamChannels(_ uid: DeviceUID) -> [Int] {
+        AudioObject.device(forUID: uid).map(inputStreamChannels) ?? []
+    }
+
+    /// A new aggregate may take a moment to have all of its members.
+    private static func settledInputStreams(of aggregate: AudioObjectID, expecting wanted: [Int]) -> [Int] {
+        var found = inputStreamChannels(aggregate)
+        for _ in 0..<25 where found.count < wanted.count && wanted.count > 1 {
+            usleep(20_000)
+            found = inputStreamChannels(aggregate)
+        }
+        return found
+    }
+
+    /// Streams that are somebody else's are not asked for: a microphone
+    /// that happens to belong to the output device stays closed. Where the
+    /// system does not take it they come along and are not read.
+    private func closeOtherStreams() {
+        guard streams > own.count, let ioProcID else { return }
+        // AudioHardwareIOProcStreamUsage: the IOProc, a count, and that many
+        // numbers.
+        let header = MemoryLayout<AudioHardwareIOProcStreamUsage>.offset(of: \.mStreamIsOn) ?? 12
+        let size = header + streams * MemoryLayout<UInt32>.stride
+        let usage = UnsafeMutableRawPointer.allocate(
+            byteCount: max(size, MemoryLayout<AudioHardwareIOProcStreamUsage>.size),
+            alignment: MemoryLayout<AudioHardwareIOProcStreamUsage>.alignment
+        )
+        defer { usage.deallocate() }
+        usage.storeBytes(of: unsafeBitCast(ioProcID, to: UnsafeMutableRawPointer.self), as: UnsafeMutableRawPointer.self)
+        usage.storeBytes(of: UInt32(streams), toByteOffset: header - MemoryLayout<UInt32>.size, as: UInt32.self)
+        for index in 0..<streams {
+            usage.storeBytes(of: own.contains(index) ? 1 : 0, toByteOffset: header + index * 4, as: UInt32.self)
+        }
+        var address = AudioObject.address(kAudioDevicePropertyIOProcStreamUsage, scope: kAudioObjectPropertyScopeInput)
+        let status = AudioObjectSetPropertyData(aggregateID, &address, 0, nil, UInt32(size), usage)
+        if status != noErr { Log.sessions.notice("could not close the streams that are not read: \(status)") }
     }
 
     static func isInterleavedFloat32(_ format: AudioStreamBasicDescription) -> Bool {
@@ -141,6 +230,7 @@ final class TapIO: @unchecked Sendable {
             AudioDeviceCreateIOProcID(aggregateID, sc_strip_ioproc, UnsafeMutableRawPointer(strip), &ioProcID),
             "create IOProc"
         )
+        closeOtherStreams()
         try Self.check(AudioDeviceStart(aggregateID, ioProcID), "start IO")
         running = true
         sc_strip_set_gain(strip, gain)
@@ -234,6 +324,14 @@ final class TapIO: @unchecked Sendable {
         sc_strip_set_correction(strip, filters, UInt32(filters.count), correction?.preamp ?? 0)
     }
 
+    /// The connections, of a session that was made with any: for each output
+    /// channel the input channels that go to it. Taken over 10 ms.
+    func setRoutes(_ routes: [UInt64]) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let strip { sc_strip_set_matrix(strip, routes, UInt32(routes.count)) }
+    }
+
     /// Replaces the running tap's process list: the processes tapped, or for
     /// a tap on a whole device the processes left out. IO keeps running.
     /// False when the system did not take the change.
@@ -241,7 +339,7 @@ final class TapIO: @unchecked Sendable {
     func setProcesses(_ processes: [AudioObjectID]) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard tapID != kAudioObjectUnknown, !isStale else { return false }
+        guard let description, tapID != kAudioObjectUnknown, !isStale else { return false }
         description.processes = processes
         var address = AudioObject.address(kAudioTapPropertyDescription)
         var reference: CATapDescription = description
@@ -322,5 +420,31 @@ final class TapIO: @unchecked Sendable {
 
     private static func wrap<T>(_ body: () throws -> T) throws -> T {
         do { return try body() } catch let error as HALError { throw SessionError.hal(error) }
+    }
+}
+
+/// Which input streams an aggregate of ours should have, and which of them
+/// the session reads. Pure.
+///
+/// The output device's own inputs come first, the input device's after them,
+/// the tap last: the members in the order they are listed, and taps after
+/// devices (spike 14).
+struct StreamLayout: Equatable {
+    /// The channels of each stream.
+    let channels: [Int]
+    let own: Range<Int>
+
+    init(ofOutput: [Int], ofInput: [Int], tap: Int?) {
+        channels = ofOutput + ofInput + (tap.map { [$0] } ?? [])
+        own = tap == nil
+            ? ofOutput.count..<ofOutput.count + ofInput.count
+            : channels.count - 1..<channels.count
+    }
+
+    /// With nothing but the tap there is nothing to mix up, and a device
+    /// that does not list its stream yet may start all the same.
+    func accepts(_ found: [Int]) -> Bool {
+        guard !own.isEmpty else { return false }
+        return channels.count == 1 ? found.count <= 1 : found == channels
     }
 }

@@ -24,5 +24,8 @@ public protocol HALClient: Sendable {
     func setHardwareMuted(_ muted: Bool, deviceUID: DeviceUID, scope: VolumeScope) throws
     /// The device takes the rate in its own time; an event tells when it has.
     func setSampleRate(_ rate: Double, deviceUID: DeviceUID) throws
+    /// Tells the audio driver which virtual devices there are to be: these
+    /// and no others. They appear in its own time; an event tells when.
+    func publish(_ devices: [PublishedDevice]) throws
     func events() -> AsyncStream<HALEvent>
 }

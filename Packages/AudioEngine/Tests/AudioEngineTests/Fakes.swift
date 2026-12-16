@@ -93,6 +93,14 @@ final class FakeSession: RunningSession, @unchecked Sendable {
         lock.withLock { current.outputTone = tone; outputTones.append(tone) }
     }
 
+    /// Every matrix handed to `setRoutes`, oldest first.
+    var setRoutesCalls: [[UInt64]] { lock.withLock { routes } }
+    private var routes: [[UInt64]] = []
+
+    func setRoutes(_ routes: [UInt64]) {
+        lock.withLock { current.routing?.routes = routes; self.routes.append(routes) }
+    }
+
     func setCorrection(_ correction: HeadphoneCorrection?) {
         lock.withLock { current.correction = correction }
         events?.add("correction \(current.subject) \(correction?.name ?? "none")")
@@ -265,7 +273,7 @@ final class FakeHAL: HALClient, @unchecked Sendable {
         try lock.withLock {
             snapshots += 1
             if looksFail { throw HALError(operation: "fake look", status: -1) }
-            var result = HALSnapshot(devices: devices, defaultOutput: defaultOutput, defaultInput: defaultInput, systemOutput: "builtin")
+            var result = HALSnapshot(devices: devices + published.map(\.asDevice), defaultOutput: defaultOutput, defaultInput: defaultInput, systemOutput: "builtin")
             if let device = result.device(defaultOutput), device.hasHardwareOutputVolume {
                 result.hardwareOutputLevel = levels["output:\(device.uid)"] ?? 0.5
                 result.hardwareOutputMuted = mutes["output:\(device.uid)"] ?? false
@@ -282,6 +290,8 @@ final class FakeHAL: HALClient, @unchecked Sendable {
             // "Another app is playing" is, as on the real system, a process
             // that plays: one with no identity, so it is nobody's row.
             result.processes = processes
+            result.driver = driver
+            result.publishedDevices = published
             if !otherAudio.isEmpty {
                 result.processes.append(AudioProcess(
                     pid: 9_999, bundleID: "", name: "", isApp: false, isPlaying: true,
@@ -342,10 +352,38 @@ final class FakeHAL: HALClient, @unchecked Sendable {
         }
     }
 
+    /// The audio driver: with one that is ready, a device that is published
+    /// is there at the next look.
+    func simulateDriver(_ state: DriverState, devices: [PublishedDevice] = []) {
+        lock.withLock { driver = state; published = devices }
+    }
+    var publishCalls: [[PublishedDevice]] { lock.withLock { publishLog } }
+    private var publishLog: [[PublishedDevice]] = []
+    private var driver = DriverState.missing
+    private var published: [PublishedDevice] = []
+
+    func publish(_ devices: [PublishedDevice]) throws {
+        try lock.withLock {
+            publishLog.append(devices)
+            guard driver == .ready else { throw HALError(operation: "no driver", status: -1) }
+            published = devices
+        }
+    }
+
     func events() -> AsyncStream<HALEvent> {
         let (stream, continuation) = AsyncStream.makeStream(of: HALEvent.self)
         lock.withLock { self.continuation = continuation }
         return stream
+    }
+}
+
+extension PublishedDevice {
+    /// As the audio system shows it.
+    var asDevice: DeviceInfo {
+        DeviceInfo(
+            uid: uid, name: name, transport: .virtual, outputChannels: channels, inputChannels: channels,
+            sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true
+        )
     }
 }
 

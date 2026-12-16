@@ -9,7 +9,10 @@ import Foundation
 /// - an app's strip taps that app's processes, muted, and re-renders them;
 /// - a meter session taps an app's processes without muting and renders nothing;
 /// - an app's copy and a mirror tap what the strip and the output's session
-///   tap, without muting, and render it on another output.
+///   tap, without muting, and render it on another output;
+/// - a feed taps an app, or reads an input device, and renders it into a
+///   virtual device through a matrix of connections;
+/// - a monitor reads a virtual device and renders it on an output.
 public final class TapSession: RunningSession, @unchecked Sendable {
     private let io: TapIO
     private let lock = NSLock()
@@ -52,6 +55,13 @@ public final class TapSession: RunningSession, @unchecked Sendable {
         current.correction = correction
         lock.unlock()
         io.setCorrection(correction)
+    }
+
+    public func setRoutes(_ routes: [UInt64]) {
+        lock.lock()
+        current.routing?.routes = routes
+        lock.unlock()
+        io.setRoutes(routes)
     }
 
     /// Edits the running tap's process list (spike 8: no gap in the audio).
@@ -112,30 +122,41 @@ public struct SystemSessionBuilder: SessionBuilding {
         let objects = spec.processes.compactMap { AudioObject.processObject(forPID: $0) }
         let processes = Self.tapProcesses(for: spec.kind, own: own, objects: objects)
 
-        let tap: CATapDescription
+        let tap: CATapDescription?
         switch spec.kind {
         case .deviceVolume:
             tap = CATapDescription(excludingProcesses: processes, deviceUID: spec.deviceUID, stream: 0)
-            tap.muteBehavior = .mutedWhenTapped
+            tap?.muteBehavior = .mutedWhenTapped
         case .app:
             // Every process of the app has gone since the plan was made.
             guard !processes.isEmpty else { throw SessionError.noProcesses }
             tap = CATapDescription(stereoMixdownOfProcesses: processes)
-            tap.muteBehavior = .mutedWhenTapped
+            tap?.muteBehavior = .mutedWhenTapped
         case .mirror:
             guard let source = spec.sourceUID else { throw SessionError.deviceNotFound("") }
             tap = CATapDescription(excludingProcesses: processes, deviceUID: source, stream: 0)
-            tap.muteBehavior = .unmuted
+            tap?.muteBehavior = .unmuted
         case .meter, .appCopy:
             guard !processes.isEmpty else { throw SessionError.noProcesses }
             tap = CATapDescription(stereoMixdownOfProcesses: processes)
-            tap.muteBehavior = .unmuted
+            tap?.muteBehavior = .unmuted
+        case .feed, .monitor:
+            guard let routing = spec.routing else { throw SessionError.unsupportedFormat("a routed session without routes") }
+            if let input = routing.inputUID {
+                guard AudioObject.device(forUID: input) != nil else { throw SessionError.deviceNotFound(input) }
+                tap = nil
+            } else {
+                guard !processes.isEmpty else { throw SessionError.noProcesses }
+                tap = CATapDescription(stereoMixdownOfProcesses: processes)
+                tap?.muteBehavior = routing.mutes ? .mutedWhenTapped : .unmuted
+            }
         }
 
         let io = try TapIO(
             tap: tap, name: SessionNaming.prefix + spec.identity,
             // A session that only listens opens no output device.
-            outputDeviceUID: spec.kind == .meter ? nil : spec.deviceUID, sampleRate: spec.sampleRate
+            outputDeviceUID: spec.kind == .meter ? nil : spec.deviceUID,
+            inputDeviceUID: spec.routing?.inputUID, sampleRate: spec.sampleRate, routes: spec.routing?.routes
         )
         io.setGain(spec.gain)
         io.setTone(spec.tone)

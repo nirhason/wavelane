@@ -38,6 +38,7 @@ extension EngineSnapshot {
             copy.outputTone = Tone()
         }
         copy.corrections = config.corrections
+        copy.virtualDevices = config.virtualDevices
         copy.alsoOutputs = config.alsoOutputs
         copy.profiles = config.profiles.keys.sorted()
         let sounds = config.currentSounds
@@ -82,6 +83,15 @@ public struct EngineSnapshot: Sendable, Equatable {
     /// included. An output in software volume that is not in use carries
     /// only the apps that were sent to it.
     public var outputVolumes: [EndpointState] = []
+
+    /// The virtual devices the user has made, in the order they are shown.
+    public var virtualDevices: [VirtualDevice] = []
+    public var driver: DriverState = .missing
+    /// The permission that everything in a virtual device needs besides.
+    public var microphonePermission: CapturePermission = .notRequested
+    /// The sources and listeners whose session keeps failing, by their key
+    /// in `MeterBoard.readRouting`.
+    public var routingStopped: Set<String> = []
 
     public init(
         devices: [DeviceInfo], output: EndpointState, input: EndpointState, systemOutputUID: DeviceUID?,
@@ -160,6 +170,16 @@ public enum EngineCommand: Sendable, Equatable {
     /// go back to plain.
     case applyProfile(String)
     case deleteProfile(String)
+    /// Makes a virtual device, or changes the one with this identity.
+    case setVirtualDevice(VirtualDevice)
+    case removeVirtualDevice(String)
+    /// Ask the system for the microphone, if it was never asked.
+    case requestMicrophonePermission
+    /// Try again after sessions of this virtual device were quarantined.
+    case retryVirtualDevice(String)
+    /// The routing window came to the front: see where the driver and the
+    /// permissions stand.
+    case lookAtRouting
     case systemWillSleep
     case systemDidWake
 }
@@ -184,6 +204,7 @@ public actor Engine {
     private let debounce: Duration
     private let watchdogInterval: Duration?
     private let permissionProbe: @Sendable (_ keepOwnOutputAudible: Bool) async -> CapturePermission?
+    private let microphone: MicrophoneAccess
     private let now: @Sendable () -> ContinuousClock.Instant
     private let ownPID: Int32
     private let broadcaster = SnapshotBroadcaster()
@@ -205,6 +226,8 @@ public actor Engine {
     /// prompt can stay on screen for as long as the user likes, and the
     /// engine must keep answering meanwhile.
     private var probeTask: Task<Void, Never>?
+    private var microphonePermission: CapturePermission = .notRequested
+    private var microphoneTask: Task<Void, Never>?
     /// Sessions are wanted but the permission is not known to be granted.
     private var needsPermission = false
     /// After a probe that could not tell: when to try again, and how long
@@ -299,6 +322,7 @@ public actor Engine {
         debounce: Duration = .milliseconds(200),
         watchdogInterval: Duration? = .milliseconds(500),
         permissionProbe: @escaping @Sendable (_ keepOwnOutputAudible: Bool) async -> CapturePermission? = { _ in nil },
+        microphone: MicrophoneAccess = .always,
         ownPID: Int32 = getpid(), safeMode: Bool = false
     ) {
         self.safeMode = safeMode
@@ -309,6 +333,7 @@ public actor Engine {
         self.debounce = debounce
         self.watchdogInterval = watchdogInterval
         self.permissionProbe = permissionProbe
+        self.microphone = microphone
         self.now = now
         let reconciler = Reconciler(builder: sessions, now: now)
         self.reconciler = reconciler
@@ -320,6 +345,7 @@ public actor Engine {
         Engine(
             hal: SystemHAL(), sessions: SystemSessionBuilder(), store: ConfigStore(directory: supportDirectory),
             permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) },
+            microphone: .system,
             safeMode: safeMode
         )
     }
@@ -647,6 +673,32 @@ public actor Engine {
         case let .deleteProfile(name):
             guard config.profiles.removeValue(forKey: name) != nil else { break }
             save()
+        case let .setVirtualDevice(device):
+            guard let device = device.sanitized() else { break }
+            if let index = config.virtualDevices.firstIndex(where: { $0.id == device.id }) {
+                guard config.virtualDevices[index] != device else { break }
+                config.virtualDevices[index] = device
+            } else {
+                guard config.virtualDevices.count < VirtualDevice.limit else { break }
+                Log.engine.notice("a new virtual device of \(device.channels) channels")
+                config.virtualDevices.append(device)
+            }
+            save()
+            await replan()
+        case let .removeVirtualDevice(id):
+            guard config.virtualDevices.contains(where: { $0.id == id }) else { break }
+            Log.engine.notice("a virtual device is removed")
+            config.virtualDevices.removeAll { $0.id == id }
+            save()
+            await replan()
+        case .requestMicrophonePermission:
+            askForTheMicrophone()
+        case let .retryVirtualDevice(id):
+            let uid = VirtualDevice.uidPrefix + id
+            await retry { $0.kind.isRouting && ($0.deviceUID == uid || $0.sourceUID == uid) }
+        case .lookAtRouting:
+            refreshHAL()
+            await replan()
         case let .setOutputPriority(list):
             config.outputPriority = Config.cleaned(list)
             save()
@@ -934,6 +986,49 @@ public actor Engine {
         return now() >= probeRetryAt
     }
 
+    /// The answer comes when the user gives it, so nothing waits for it.
+    private func askForTheMicrophone() {
+        guard microphoneTask == nil, microphonePermission == .notRequested else { return }
+        microphonePermission = .requesting
+        Log.engine.notice("asking for the microphone")
+        let request = microphone.request
+        microphoneTask = Task { [weak self] in
+            let granted = await request()
+            await self?.microphoneAnswered(granted)
+        }
+    }
+
+    private func microphoneAnswered(_ granted: Bool) async {
+        await exclusive {
+            self.microphoneTask = nil
+            self.microphonePermission = granted ? .granted : .denied
+            Log.engine.notice("the microphone: \(granted ? "granted" : "refused")")
+            await self.replan()
+            await self.publish()
+        }
+    }
+
+    /// For tests.
+    func waitForMicrophone() async { await microphoneTask?.value }
+
+    // MARK: Virtual devices
+
+    /// Has the driver keep the devices the user wants, and no others. It is
+    /// told once: what it says it was told is compared at every look. The
+    /// devices then come and go like any other, with an event.
+    private func tellTheDriver() {
+        guard !safeMode, !needsLook, halState.driver == .ready else { return }
+        let wanted = config.virtualDevices.filter(\.isOn).map(PublishedDevice.init)
+        guard wanted != halState.publishedDevices else { return }
+        do {
+            try hal.publish(wanted)
+            halState.publishedDevices = wanted
+            Log.engine.notice("told the driver of \(wanted.count) virtual device(s)")
+        } catch {
+            Log.engine.error("could not tell the driver of the virtual devices: \(Log.describe(error))")
+        }
+    }
+
     // MARK: Plan
 
     /// The volumes alone, of one output (the one in use unless named) and of
@@ -993,6 +1088,8 @@ public actor Engine {
         let present = Set(groups.map(\.bundleID))
         seenPlaying = seenPlaying.intersection(present).union(groups.filter(\.isPlaying).map(\.bundleID))
         playback.facts = PlaybackFacts(processes: fresh.processes, ownPID: ownPID)
+        // It may have been given or taken away in System Settings.
+        if microphoneTask == nil { microphonePermission = microphone.status() }
     }
 
     private static func outputs(of snapshot: HALSnapshot) -> Set<DeviceUID> {
@@ -1026,6 +1123,7 @@ public actor Engine {
             await reconciler.reconcile([])
             return false
         }
+        tellTheDriver()
         // Keeping a strip never builds one: only an app whose strip is
         // running now, and whose moment has not passed, is kept. Anything
         // else that was waiting (the Mac slept, the app quit, it was left
@@ -1073,8 +1171,10 @@ public actor Engine {
         // The answer has to be known before a session that mutes other apps
         // is started; the probe finds it out and comes back here.
         if needsPermission, permission == .notRequested, probeIsDue { startProbe(.ask) }
+        if microphonePermission == .notRequested, wanted.contains(where: \.kind.isRouting) { askForTheMicrophone() }
         plan = GraphPlanner.plan(
-            config: config, snapshot: halState, permission: permission, panelOpen: panelOpen, ownPID: ownPID,
+            config: config, snapshot: halState, permission: permission, microphone: microphonePermission,
+            panelOpen: panelOpen, ownPID: ownPID,
             keeping: keeping, keepingOutputs: keepingOutputs
         )
         let failures = await reconciler.reconcile(plan + sessionsAhead(), firstTry: firstTry)
@@ -1147,6 +1247,7 @@ public actor Engine {
         var status = SessionStatus.inactive
         var appStatuses: [String: SessionStatus] = [:]
         var stopped: Set<DeviceUID> = []
+        var routingStopped: Set<String> = []
         for spec in plan {
             switch spec.kind {
             case .deviceVolume: status = await reconciler.status(of: spec.identity)
@@ -1159,6 +1260,8 @@ public actor Engine {
                 if case .quarantined = copy, let appID = spec.appID { appStatuses[appID] = copy }
             case .mirror:
                 if case .quarantined = await reconciler.status(of: spec.identity) { stopped.insert(spec.deviceUID) }
+            case .feed, .monitor:
+                if case .quarantined = await reconciler.status(of: spec.identity) { routingStopped.insert(spec.subject) }
             case .meter: break
             }
         }
@@ -1172,6 +1275,9 @@ public actor Engine {
             safeMode: safeMode
         ).with(config, chosenProfile: chosenProfile)
         snapshot.alsoOutputsStopped = stopped
+        snapshot.routingStopped = routingStopped
+        snapshot.driver = halState.driver
+        snapshot.microphonePermission = microphonePermission
         snapshot.outputVolumes = halState.devices.filter { $0.isAlive && $0.outputChannels > 0 }
             .map { volumeState(of: $0.uid) }
             .filter { $0.control != .unavailable }

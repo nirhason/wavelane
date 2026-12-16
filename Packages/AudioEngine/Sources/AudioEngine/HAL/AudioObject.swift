@@ -75,6 +75,15 @@ enum AudioObject {
         return (value?.takeRetainedValue() as String?) ?? ""
     }
 
+    static func setString(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, _ text: String) throws {
+        var address = address
+        var value = text as CFString
+        let status = withUnsafeMutablePointer(to: &value) {
+            AudioObjectSetPropertyData(object, &address, 0, nil, UInt32(MemoryLayout<CFString>.size), $0)
+        }
+        guard status == noErr else { throw HALError(operation: "set \(address.mSelector)", status: status) }
+    }
+
     static func set<T: BitwiseCopyable>(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, _ value: T) throws {
         var address = address
         var value = value
@@ -113,8 +122,13 @@ enum AudioObject {
     }
 
     static func device(forUID uid: DeviceUID) -> AudioObjectID? {
-        var address = Self.address(kAudioHardwarePropertyTranslateUIDToDevice)
-        var qualifier = uid as CFString
+        translate(kAudioHardwarePropertyTranslateUIDToDevice, uid)
+    }
+
+    /// The object the system knows by this text.
+    static func translate(_ selector: AudioObjectPropertySelector, _ text: String) -> AudioObjectID? {
+        var address = Self.address(selector)
+        var qualifier = text as CFString
         var device = AudioObjectID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
         let status = withUnsafeMutablePointer(to: &qualifier) { pointer in

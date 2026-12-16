@@ -51,6 +51,7 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         snapshot.devicesWithOtherOutput = snapshot.processes
             .filter { $0.isPlaying && $0.pid != own }
             .reduce(into: []) { $0.formUnion($1.outputDevices) }
+        (snapshot.driver, snapshot.publishedDevices) = AudioDriver.state()
         return snapshot
     }
 
@@ -240,6 +241,10 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         try AudioObject.set(
             try Self.resolve(deviceUID), AudioObject.address(kAudioDevicePropertyNominalSampleRate), Float64(rate)
         )
+    }
+
+    public func publish(_ devices: [PublishedDevice]) throws {
+        try AudioDriver.publish(devices)
     }
 
     // MARK: Events

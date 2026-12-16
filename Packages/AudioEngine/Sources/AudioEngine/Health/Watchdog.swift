@@ -29,13 +29,25 @@ struct PlaybackFacts: Sendable, Equatable {
             return playing.contains { playing in
                 !leftOut.contains(playing.key) && spec.sourceUID.map(playing.value.contains) ?? false
             }
-        case .app, .appCopy:
+        case .feed where spec.routing?.inputUID != nil, .monitor:
+            // A microphone that is switched off and a device nobody plays
+            // into are silent, and rightly so.
+            return false
+        case .app, .appCopy, .feed:
             return spec.processes.contains { playing[$0] != nil }
         case .meter:
             // It only listens. If it hears nothing the meter shows nothing;
             // rebuilding it could not make anything better.
             return false
         }
+    }
+}
+
+extension PlaybackFacts {
+    /// Whether the audio thread should be turning, sound or no sound. A tap
+    /// waits for something to play; a session that reads an input does not.
+    func turningExpected(for spec: SessionSpec) -> Bool {
+        spec.routing?.inputUID != nil || audioExpected(for: spec)
     }
 }
 
@@ -127,7 +139,7 @@ actor Watchdog {
             }
             // With tap auto-start, IO idles until something plays: no callbacks
             // while nothing plays is healthy, not a stall.
-            if health.callbacks != track.callbacks || !audioExpected { track.lastAdvance = moment }
+            if health.callbacks != track.callbacks || !playback.turningExpected(for: session.spec) { track.lastAdvance = moment }
             if health.inputPeak > 0 || !audioExpected { track.lastSound = moment }
             track.callbacks = health.callbacks
             if health.inputPeak > 0 {

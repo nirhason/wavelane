@@ -165,6 +165,10 @@ public struct Config: Codable, Sendable, Equatable {
     /// time. Kept while one of them is unplugged.
     public var alsoOutputs: [DeviceUID]
 
+    /// The virtual devices, in the order they are shown. Read by version 3
+    /// and later, like `outputTone`.
+    public var virtualDevices: [VirtualDevice]
+
     public static let profileLimit = 20
     public static let profileNameLimit = 40
 
@@ -178,9 +182,11 @@ public struct Config: Codable, Sendable, Equatable {
         outputTone = [:]
         corrections = [:]
         alsoOutputs = []
+        virtualDevices = []
     }
 
     private enum CodingKeys: String, CodingKey {
+        case virtualDevices
         case version, softwareVolume, superVolumeKeysEnabled, apps, outputPriority, profiles, outputTone, corrections, alsoOutputs
     }
 
@@ -240,6 +246,7 @@ public struct Config: Codable, Sendable, Equatable {
             }
         }
         corrections = fixes
+        virtualDevices = (try? container.decode(Tolerant<VirtualDevice>.self, forKey: .virtualDevices))?.items ?? []
         alsoOutputs = (try? container.decodeIfPresent([DeviceUID].self, forKey: .alsoOutputs)) ?? []
     }
 
@@ -272,6 +279,7 @@ public struct Config: Codable, Sendable, Equatable {
         copy.corrections = corrections.reduce(into: [:]) { result, entry in
             if !entry.key.isEmpty { result[entry.key] = entry.value.sanitized() }
         }
+        copy.virtualDevices = VirtualDevice.sanitized(virtualDevices)
         copy.softwareVolume = softwareVolume.mapValues { entry in
             SoftwareVolume(level: entry.level.isFinite ? min(1, max(0, entry.level)) : 1, muted: entry.muted)
         }

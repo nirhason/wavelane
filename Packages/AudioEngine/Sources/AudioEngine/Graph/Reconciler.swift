@@ -199,7 +199,7 @@ actor Reconciler {
         guard spec.kind == .deviceVolume, !spec.processes.isEmpty else { return spec }
         let unrendered = Set(
             wanted.values
-                .filter { $0.kind == .app && live[$0.identity] == nil }
+                .filter { ($0.kind == .app || $0.routing?.mutes == true) && live[$0.identity] == nil }
                 .flatMap(\.processes)
         )
         var copy = spec
@@ -221,6 +221,7 @@ actor Reconciler {
             if current.tone != target.tone { session.setTone(target.tone) }
             if current.outputTone != target.outputTone { session.setOutputTone(target.outputTone) }
             if current.correction != target.correction { session.setCorrection(target.correction) }
+            if let routes = target.routing?.routes, current.routing?.routes != routes { session.setRoutes(routes) }
             if current.processes != target.processes { session.setProcesses(target.processes) }
         }
     }
