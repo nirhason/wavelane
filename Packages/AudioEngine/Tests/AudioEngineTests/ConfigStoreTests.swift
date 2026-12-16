@@ -82,6 +82,22 @@ import Testing
         #expect(config.softwareVolume["negative"] == .init(level: 0, muted: true))
     }
 
+    /// It used to cost the user every setting they had.
+    @Test func oneOutputsVolumeThatCannotBeReadCostsOnlyItself() throws {
+        let directory = try makeDirectory()
+        let json = #"""
+        {"version": 3, "superVolumeKeysEnabled": "yes",
+         "softwareVolume": {"good": {"level": 0.4, "muted": false}, "bad": {"level": "loud"}},
+         "apps": {"music": {"volume": 0.5}}}
+        """#
+        try Data(json.utf8).write(to: directory.appendingPathComponent("config.json"))
+        let config = ConfigStore(directory: directory).load()
+        #expect(config.softwareVolume == ["good": .init(level: 0.4, muted: false)])
+        #expect(config.superVolumeKeysEnabled)
+        #expect(config.apps["music"]?.volume == 0.5)
+        #expect(try backups(in: directory).isEmpty)
+    }
+
     @Test func unknownKeysAreIgnoredAndMissingOptionalKeysDefault() throws {
         let directory = try makeDirectory()
         let json = #"{"version": 1, "somethingFromTheFuture": [1, 2, 3]}"#

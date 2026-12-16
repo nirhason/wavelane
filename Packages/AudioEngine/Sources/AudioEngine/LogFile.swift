@@ -36,7 +36,7 @@ public final class LogFile: @unchecked Sendable {
     func write(_ level: String, _ category: String, _ text: String) {
         let time = Date()
         queue.async { [self] in
-            guard handle != nil else { return }
+            guard directory != nil else { return }
             append("\(time.formatted(Self.timeFormat)) \(level) [\(category)] \(text)")
         }
     }
@@ -59,7 +59,9 @@ public final class LogFile: @unchecked Sendable {
     private static let timeFormat = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .current)
 
     private func open() {
-        guard let url = directory?.appendingPathComponent(Self.name) else { return }
+        guard let directory else { return }
+        let url = directory.appendingPathComponent(Self.name)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: url.path) {
             FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
@@ -68,6 +70,12 @@ public final class LogFile: @unchecked Sendable {
     }
 
     private func append(_ line: String) {
+        // The file or its folder may have been thrown away meanwhile, and
+        // the open file would go on taking lines nobody can read.
+        if let url = directory?.appendingPathComponent(Self.name), !FileManager.default.fileExists(atPath: url.path) {
+            try? handle?.close()
+            open()
+        }
         if let size = try? handle?.offset(), size >= limit { turnOver() }
         try? handle?.write(contentsOf: Data((line + "\n").utf8))
     }
