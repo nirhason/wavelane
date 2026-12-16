@@ -24,12 +24,12 @@ final class SampleEngine: @unchecked Sendable {
         func app(
             _ id: String, _ name: String, volume: Float = 1, muted: Bool = false, pinned: Bool = false,
             hidden: Bool = false, exclusion: ExclusionReason? = nil, playing: Bool = true, present: Bool = true,
-            status: SessionStatus = .inactive, controllable: Bool = true
+            status: SessionStatus = .inactive, controllable: Bool = true, output: DeviceUID? = nil
         ) -> AppState {
             AppState(
                 id: id, name: name, mainPID: 0, volume: volume, muted: muted, pinned: pinned, hidden: hidden,
                 exclusion: exclusion, isPlaying: playing, isPresent: present,
-                status: status, isControllable: controllable
+                status: status, isControllable: controllable, outputDeviceUID: output
             )
         }
         snapshot = EngineSnapshot(
@@ -45,7 +45,7 @@ final class SampleEngine: @unchecked Sendable {
                 app("com.google.Chrome", "Google Chrome", volume: 0.55, status: .running),
                 app("com.apple.MobileSMS", "Messages", volume: 0.7, muted: true, status: .running),
                 app("com.apple.podcasts", "Podcasts", volume: 0.4, status: .quarantined(reason: "sample")),
-                app("com.apple.Safari", "Safari"),
+                app("com.apple.Safari", "Safari", status: .running, output: "speakers"),
                 app("com.apple.TV", "TV", volume: 2.5, status: .running),
                 app("com.apple.VoiceMemos", "Voice Memos", controllable: false),
                 app("com.apple.iCal", "Calendar", hidden: true, playing: false),

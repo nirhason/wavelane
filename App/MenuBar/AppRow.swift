@@ -15,6 +15,7 @@ struct AppRow: View {
     private var isBoosted: Bool { volume > 1 }
     private var note: AppRowNote? { AppRowNote(app) }
     private var isDimmed: Bool { app.muted || note != nil || !app.isPresent }
+    private var outputs: AppOutputChoices { AppOutputChoices(app: app, devices: model.snapshot.devices) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -25,6 +26,7 @@ struct AppRow: View {
                 .saturation(isDimmed ? 0.2 : 1)
                 .opacity(isDimmed ? 0.6 : 1)
                 .accessibilityHidden(true)
+                .overlay(alignment: .bottomTrailing) { outputBadge }
             Text(app.name)
                 .font(.system(size: 12.5))
                 .lineLimit(1)
@@ -128,10 +130,41 @@ struct AppRow: View {
         }
     }
 
+    /// A small mark on the icon of an app that was sent to an output of
+    /// the user's choosing.
+    @ViewBuilder private var outputBadge: some View {
+        if let text = outputs.note, note == nil {
+            Image(systemName: "arrow.up.right.circle.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, Clear.accent)
+                .offset(x: 4, y: 3)
+                .help(text)
+                .accessibilityLabel(text)
+        }
+    }
+
+    @ViewBuilder private var outputMenu: some View {
+        let choices = outputs
+        if choices.isWorthShowing, app.exclusion == nil {
+            Menu("Play On") {
+                ForEach(choices.items, id: \.uid) { item in
+                    Toggle(item.title, isOn: Binding(
+                        get: { item.isChosen },
+                        set: { _ in model.send(.setAppOutput(app.id, item.uid)) }
+                    ))
+                    .disabled(!item.isAvailable)
+                }
+            }
+            Divider()
+        }
+    }
+
     @ViewBuilder private var actions: some View {
         Button(app.pinned ? "Unpin" : "Pin to Top") { model.send(.setAppPinned(app.id, !app.pinned)) }
         Button(app.hidden ? "Show in List" : "Hide from List") { model.send(.setAppHidden(app.id, !app.hidden)) }
         Divider()
+        outputMenu
         if app.exclusion == nil {
             Button("Leave It Alone") { model.send(.setAppExcluded(app.id, true)) }
         } else {
