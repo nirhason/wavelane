@@ -427,6 +427,46 @@ made, fed and listened to:
 The list editor is the least to build and enough to feed a stereo device, so
 it comes with M5; the matrix and the cables follow in M6.
 
+## Updates
+
+Sparkle 2, as in the owner's other app, in `App/Updates/` (decided
+2026-12-16). One file knows of it, `SparkleUpdateService`.
+
+- **Nothing installs by itself.** Installing quits Wavelane, and an output in
+  software volume is then at full volume at once. So Sparkle's option to
+  install silently is switched off, and the last question before the app
+  quits is in Wavelane's words (`InstallNotice`): it names the output that
+  will jump. Return does not answer it and it takes no keyboard, because it
+  comes up when a download ends, while the user may be typing elsewhere. "Not
+  Now" cancels, and nothing is installed later either. Only if Wavelane is
+  ended from outside while the question is open does Sparkle install what was
+  already agreed to download, and then it opens nothing.
+- **A quiet sign.** A check once a day, on from the start, can be switched
+  off in Settings, General (the owner's choice). A version it finds opens no
+  window: the menu-bar icon gets a dot, the panel's gear too, and the gear's
+  menu a line, "Update to 1.1…". The sign outlives a restart of the app. A
+  window the user asked for is brought in front even when macOS declines to
+  make a menu-bar app the active one.
+- **No server of our own.** Every GitHub release carries the disk image and
+  its feed, `appcast.xml`, and the app asks for the feed of the latest one.
+  Publishing a release is then one act: there is no moment when the feed
+  names a file that is not there. The address is made of
+  `SC_GITHUB_REPOSITORY` in `Config/Product.xcconfig` and nothing else.
+- **Signatures.** The disk image, the release notes and the feed must be
+  signed with Wavelane's own key (not the one of the owner's other app), so
+  that someone who got into the GitHub account could still not send an
+  update. If the key is lost, Sparkle accepts a new one after 20 days, as
+  long as the app is signed with the same Developer ID.
+- **Development builds have no updates**, or one would replace itself with a
+  released version.
+- **What is sent.** The request for the feed and for the download, with the
+  app's name and version in it, as a browser sends its own. No profile of
+  the Mac and no identifier.
+
+`UpdateSignatureTests` tries the real Sparkle with a changed file, another
+key and no signature. `Scripts/update-trial.sh` tries a whole update on this
+Mac with sample data. How to make a release: `docs/releasing.md`.
+
 ## Known risks
 
 1. Volume returns to 100% if the app dies (inherent to taps). Mitigation:
