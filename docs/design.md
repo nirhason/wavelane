@@ -173,18 +173,36 @@ never a Swift closure.
    locks, allocation, Swift, Objective-C, logging or syscalls.
 2. Parameters are published through a double buffer and ramped over at
    least 10 ms. Every strip output is guarded against NaN and denormals.
-3. **Reconcile, don't react.** Any HAL event → debounce 200 ms → fresh
-   snapshot → `GraphPlanner.plan(config, snapshot)` → diff → tear down and
+3. **Reconcile, don't react.** Any HAL event → fresh snapshot, at once for
+   the first event after a quiet spell and once per 200 ms for what follows
+   (a change of devices is always answered a second time, when it has
+   settled; a failed build in the first answer does not count) → `GraphPlanner.plan(config, snapshot)` → diff → tear down and
    rebuild with fades. A live aggregate is never mutated, except for the tap
    description.
 4. Session lifecycle: idle → building → priming → running (fade in) →
-   draining (20 ms) → teardown. Three failures in 60 s quarantine the app.
+   draining (20 ms) → teardown. Three failures in 60 s quarantine the app:
+   for 5 minutes, then twice as long each time, up to an hour, or until the
+   devices change. Sessions run on through sleep and are replaced after
+   waking, the new one before the old one goes.
 5. Watchdog at 2 Hz: stalled heartbeat > 1 s → rebuild; tap delivering zeros
-   while the app is running output for > 2 s → one rebuild, then backoff.
+   while the app is running output: see `Policy/WatchdogPolicy.swift` below.
 6. Crash safety relies on the OS (private objects and `mutedWhenTapped` end
    with the process), plus Safe Mode after two failed launches and an orphan
    sweep at launch.
 7. Conferencing apps and DAWs are excluded by default.
+8. **Nothing is let through at full level by mistake.** A look at the system
+   that fails changes nothing and is repeated; "permission refused" is
+   believed only when a second check 3 s later agrees, and is checked again
+   after waking and when the panel opens; the session of an output the user
+   picks runs before the sound moves there.
+9. **Idle costs next to nothing.** The whole system is looked at every 10 s
+   while sessions run and something plays, once a minute otherwise; a volume
+   change reads only volumes; a watchdog round that changed nothing
+   publishes nothing. Our audio never keeps the Mac awake
+   (`kAudioHardwarePropertySleepingIsAllowed`): whoever is playing does that.
+   Still open: once something has played, IO runs on through the silence.
+   `Scripts/rest-by-ear.sh` tells whether it can be let go without the start
+   of the next sound coming through at full level.
 
 ## Decisions left to the owner
 
@@ -198,7 +216,7 @@ reason are recorded here.
 | `Policy/BoostMapping.swift` | 100–400% mapping: loudness versus limiter pumping. **Decided 2026-12-16 (handed back by the owner): equal loudness steps, +4 dB per 100%, ×4 at 400%.** 250% is twice the signal, which quiet material takes without the limiter acting; only the last stretch pushes loud material into it. The limiter turns all channels down together at once, holds 10 ms, lets go over 150 ms, ceiling 0.98. |
 | `Policy/DevicePriorityPolicy.swift` | Behaviour when a device connects. **First version, 2026-12-16, chosen with the owner asleep and theirs to change:** nothing switches unless the user has ticked outputs in an order of preference. Then an output of that order that connects takes over if it is preferred to the one in use, and when the output in use goes away the most preferred one still connected is chosen. An output picked by hand stays until one of those two things happens; an output outside the order is left to the system. If the system itself moves to a newcomer ranked below the output that was in use, that output is put back. The order is not consulted while asleep, nor for 30 s after waking or after the audio service restarts. |
 | `Policy/ExclusionPolicy.swift` | Whether conferencing apps are exempt from software device volume. **Decided 2026-12-16 (handed back by the owner): no.** Call apps and music-making apps get no strip of their own unless the user lifts that for one app, but on an output with software volume, turning the output down turns them down too. |
-| `Policy/WatchdogPolicy.swift` | Recovery speed versus glitches during real silence. **Decided 2026-12-10 (handed back by the owner):** stall over 1 s → rebuild, quarantine after three rebuilds in a minute; silence over 5 s (not the 2 s of rule 5) → one rebuild, then none for a minute, never a quarantine. 5 s keeps the gap between two songs from triggering a rebuild right where the next one starts. |
+| `Policy/WatchdogPolicy.swift` | Recovery speed versus glitches during real silence. **Decided 2026-12-10 (handed back by the owner):** stall over 1 s → rebuild, quarantine after three rebuilds in a minute; silence never quarantines. A session that has captured nothing since it was built: one rebuild after 5 s, then after 1, 2, 4… up to 30 minutes; 5 s keeps the gap between two songs from triggering a rebuild right where the next one starts. **Changed 2026-12-16:** a session that has captured sound has a tap that works, so its silence is taken for real: the permission is checked after 30 s, and it is rebuilt after 10 minutes, then every 30. Until then every pause of the day cost a rebuild: 49 in five hours, none for a fault. |
 
 ## Milestones
 

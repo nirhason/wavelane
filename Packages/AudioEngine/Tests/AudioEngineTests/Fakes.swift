@@ -213,9 +213,45 @@ final class FakeHAL: HALClient, @unchecked Sendable {
     func simulateProcesses(_ list: [AudioProcess]) { lock.withLock { processes = list } }
     func send(_ event: HALEvent) { lock.withLock { continuation }?.yield(event) }
 
-    func snapshot() throws -> HALSnapshot {
+    /// How often only the volumes were read.
+    var levelReadCount: Int { lock.withLock { levelReads } }
+    private var levelReads = 0
+    /// From now on, every look at the system fails, or no longer does.
+    func simulateFailingLooks(_ failing: Bool) { lock.withLock { looksFail = failing } }
+    private var looksFail = false
+    /// Runs each time the default device is set, before it takes effect.
+    func whenDefaultIsSet(_ action: (@Sendable () -> Void)?) { lock.withLock { onSetDefault = action } }
+    private var onSetDefault: (@Sendable () -> Void)?
+    /// The system takes its time: a chosen output is not in use yet.
+    func simulateSlowSwitching(_ slow: Bool) { lock.withLock { switchesSlowly = slow } }
+    private var switchesSlowly = false
+
+    func levels(in snapshot: HALSnapshot, outputs: Set<DeviceUID>) -> HALSnapshot {
         lock.withLock {
+            levelReads += 1
+            var result = snapshot
+            for device in result.devices where device.hasHardwareOutputVolume && outputs.contains(device.uid) {
+                let volume = HardwareVolume(
+                    level: levels["output:\(device.uid)"] ?? 0.5, muted: mutes["output:\(device.uid)"] ?? false
+                )
+                result.hardwareOutputs[device.uid] = volume
+                if device.uid == result.defaultOutput {
+                    result.hardwareOutputLevel = volume.level
+                    result.hardwareOutputMuted = volume.muted
+                }
+            }
+            if let device = result.device(result.defaultInput), device.hasHardwareInputVolume {
+                result.hardwareInputLevel = levels["input:\(device.uid)"] ?? 0.5
+                result.hardwareInputMuted = mutes["input:\(device.uid)"] ?? false
+            }
+            return result
+        }
+    }
+
+    func snapshot() throws -> HALSnapshot {
+        try lock.withLock {
             snapshots += 1
+            if looksFail { throw HALError(operation: "fake look", status: -1) }
             var result = HALSnapshot(devices: devices, defaultOutput: defaultOutput, defaultInput: defaultInput, systemOutput: "builtin")
             if let device = result.device(defaultOutput), device.hasHardwareOutputVolume {
                 result.hardwareOutputLevel = levels["output:\(device.uid)"] ?? 0.5
@@ -251,11 +287,12 @@ final class FakeHAL: HALClient, @unchecked Sendable {
     private var recordedDefaultCalls: [DefaultDeviceCall] = []
 
     func setDefaultDevice(_ uid: DeviceUID, role: DeviceRole) throws {
+        lock.withLock { onSetDefault }?()
         try lock.withLock {
             recordedDefaultCalls.append(DefaultDeviceCall(uid: uid, role: role))
             guard devices.contains(where: { $0.uid == uid }) else { throw HALError(operation: "unknown device", status: -1) }
             switch role {
-            case .output: defaultOutput = uid
+            case .output: if !switchesSlowly { defaultOutput = uid }
             case .input: defaultInput = uid
             case .systemOutput: break
             }

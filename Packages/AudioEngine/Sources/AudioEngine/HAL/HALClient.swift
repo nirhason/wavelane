@@ -13,7 +13,12 @@ public enum HALEvent: Sendable, Equatable {
 
 /// The engine's only door to Core Audio's device layer. Tests substitute a fake.
 public protocol HALClient: Sendable {
+    /// Everything there is to know now. Throws when a part that decides what
+    /// runs could not be read; the caller then keeps what it knew.
     func snapshot() throws -> HALSnapshot
+    /// `snapshot` with the hardware volumes read again, for these outputs and
+    /// for the input in use: a small part of the cost of a fresh look.
+    func levels(in snapshot: HALSnapshot, outputs: Set<DeviceUID>) -> HALSnapshot
     func setDefaultDevice(_ uid: DeviceUID, role: DeviceRole) throws
     func setHardwareLevel(_ level: Float, deviceUID: DeviceUID, scope: VolumeScope) throws
     func setHardwareMuted(_ muted: Bool, deviceUID: DeviceUID, scope: VolumeScope) throws

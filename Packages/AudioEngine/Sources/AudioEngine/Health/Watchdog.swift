@@ -42,12 +42,23 @@ actor Watchdog {
         var callbacks: UInt64
         var lastAdvance: ContinuousClock.Instant
         var lastSound: ContinuousClock.Instant
+        /// Whether this session, since it was built, has captured anything.
+        var hasCapturedSound = false
+        /// Whether the permission was checked in this stretch of silence.
+        var checkedPermission = false
     }
 
     private let reconciler: Reconciler
     private let facts: @Sendable () -> PlaybackFacts
     /// The identities the latest `tick()` rebuilt.
     private(set) var rebuiltInLastTick: [String] = []
+    /// Whether the latest `tick()` rebuilt or gave up on anything.
+    private(set) var actedInLastTick = false
+    /// Whether the latest `tick()` saw a silence that a permission taken
+    /// away would explain, and that has not been looked into yet.
+    private(set) var wantsPermissionCheck = false
+    /// Whether some session is silent now although an app is playing to it.
+    private(set) var hearsNothing = false
     private let now: @Sendable () -> ContinuousClock.Instant
     private let policy: @Sendable (WatchdogObservation) -> WatchdogAction
 
@@ -68,11 +79,22 @@ actor Watchdog {
         self.policy = policy
     }
 
+    /// Forgets how long anything has been silent or stalled: after sleep
+    /// those times mean nothing, and every session is a new one.
+    func startOver() {
+        tracks.removeAll()
+        rebuilds.removeAll()
+        sinceSound.removeAll()
+    }
+
     /// Returns what each running session reported, so the caller does not
     /// have to read health a second time (peaks reset on every read).
     @discardableResult
     func tick() async -> [String: SessionHealth] {
         rebuiltInLastTick = []
+        actedInLastTick = false
+        wantsPermissionCheck = false
+        hearsNothing = false
         let sessions = await reconciler.running
         guard !sessions.isEmpty else {
             tracks.removeAll()
@@ -93,22 +115,38 @@ actor Watchdog {
             let health = session.health()
             observed[identity] = health
             var track = tracks[identity] ?? Track(callbacks: health.callbacks, lastAdvance: moment, lastSound: moment)
+            // The count only ever grows: a smaller one is another session,
+            // built in the place of the one that was followed.
+            if health.callbacks < track.callbacks {
+                track = Track(callbacks: health.callbacks, lastAdvance: moment, lastSound: moment)
+            }
             // With tap auto-start, IO idles until something plays: no callbacks
             // while nothing plays is healthy, not a stall.
             if health.callbacks != track.callbacks || !audioExpected { track.lastAdvance = moment }
             if health.inputPeak > 0 || !audioExpected { track.lastSound = moment }
             track.callbacks = health.callbacks
+            if health.inputPeak > 0 {
+                track.hasCapturedSound = true
+                track.checkedPermission = false
+                sinceSound[identity] = nil
+            }
+            let silent = audioExpected ? track.lastSound.duration(to: moment).seconds : 0
+            if silent > WatchdogPolicy.silenceSeconds { hearsNothing = true }
+            if track.hasCapturedSound, !track.checkedPermission, silent > WatchdogPolicy.permissionCheckSeconds {
+                track.checkedPermission = true
+                wantsPermissionCheck = true
+            }
             tracks[identity] = track
-            if health.inputPeak > 0 { sinceSound[identity] = nil }
 
             let recent = (rebuilds[identity] ?? []).filter { $0.duration(to: moment) < .seconds(60) }
             rebuilds[identity] = recent
             let observation = WatchdogObservation(
                 secondsSinceCallbacksAdvanced: track.lastAdvance.duration(to: moment).seconds,
-                secondsSilentWhileAudioExpected: audioExpected ? track.lastSound.duration(to: moment).seconds : 0,
+                secondsSilentWhileAudioExpected: silent,
                 rebuildsInLastMinute: recent.count,
                 rebuildsSinceSound: sinceSound[identity]?.count ?? 0,
-                secondsSinceLastRebuild: sinceSound[identity].map { $0.latest.duration(to: moment).seconds } ?? .infinity
+                secondsSinceLastRebuild: sinceSound[identity].map { $0.latest.duration(to: moment).seconds } ?? .infinity,
+                hasCapturedSound: track.hasCapturedSound
             )
 
             switch policy(observation) {
@@ -117,14 +155,20 @@ actor Watchdog {
             case .rebuild:
                 Log.watchdog.error("rebuild \(Log.name(ofSession: identity)): no callbacks for \(observation.secondsSinceCallbacksAdvanced) s, silent for \(observation.secondsSilentWhileAudioExpected) s, \(recent.count) rebuild(s) in the last minute")
                 rebuilds[identity] = recent + [moment]
-                sinceSound[identity] = ((sinceSound[identity]?.count ?? 0) + 1, moment)
+                let stalled = observation.secondsSinceCallbacksAdvanced > WatchdogPolicy.stallSeconds
+                // A refused tap runs and delivers silence; it never stalls.
+                if !stalled { wantsPermissionCheck = true }
+                let weight = track.hasCapturedSound && !stalled ? WatchdogPolicy.provenSilenceRebuildWeight : 1
+                sinceSound[identity] = ((sinceSound[identity]?.count ?? 0) + weight, moment)
                 rebuiltInLastTick.append(identity)
+                actedInLastTick = true
                 // The fresh session starts with a fresh grace period.
                 tracks[identity] = Track(callbacks: 0, lastAdvance: moment, lastSound: moment)
                 await reconciler.rebuild(identity: identity)
             case .quarantine:
                 Log.watchdog.error("quarantine \(Log.name(ofSession: identity)): no callbacks for \(observation.secondsSinceCallbacksAdvanced) s after \(recent.count) rebuilds")
                 tracks[identity] = nil
+                actedInLastTick = true
                 await reconciler.quarantine(identity: identity, reason: "The audio session stopped responding repeatedly.")
             }
         }

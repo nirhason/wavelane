@@ -14,7 +14,7 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
     /// Who a process is does not change while it lives, and finding out is
     /// not free, so each is asked about once. Guarded by `identityLock`.
     private let identityLock = NSLock()
-    private var identities: [Int32: ProcessIdentity] = [:]
+    private var identities = IdentityCache()
 
     public init() {
         resolver = .system
@@ -41,11 +41,23 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         }
 
         var snapshot = HALSnapshot(devices: devices)
-        snapshot.defaultOutput = Self.defaultUID(kAudioHardwarePropertyDefaultOutputDevice)
-        snapshot.defaultInput = Self.defaultUID(kAudioHardwarePropertyDefaultInputDevice)
-        snapshot.systemOutput = Self.defaultUID(kAudioHardwarePropertyDefaultSystemOutputDevice)
+        snapshot.defaultOutput = try Self.defaultUID(kAudioHardwarePropertyDefaultOutputDevice)
+        snapshot.defaultInput = try Self.defaultUID(kAudioHardwarePropertyDefaultInputDevice)
+        snapshot.systemOutput = try Self.defaultUID(kAudioHardwarePropertyDefaultSystemOutputDevice)
 
-        for device in devices where device.hasHardwareOutputVolume || device.uid == snapshot.defaultOutput {
+        snapshot = levels(in: snapshot, outputs: Set(devices.map(\.uid)))
+        snapshot.processes = try processes()
+        let own = getpid()
+        snapshot.devicesWithOtherOutput = snapshot.processes
+            .filter { $0.isPlaying && $0.pid != own }
+            .reduce(into: []) { $0.formUnion($1.outputDevices) }
+        return snapshot
+    }
+
+    public func levels(in snapshot: HALSnapshot, outputs: Set<DeviceUID>) -> HALSnapshot {
+        var snapshot = snapshot
+        for device in snapshot.devices where outputs.contains(device.uid)
+            && (device.hasHardwareOutputVolume || device.uid == snapshot.defaultOutput) {
             guard let id = AudioObject.device(forUID: device.uid),
                   let elements = Self.volumeElements(id, scope: kAudioObjectPropertyScopeOutput) else { continue }
             let level = Self.level(id, scope: kAudioObjectPropertyScopeOutput, elements: elements)
@@ -61,19 +73,16 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             snapshot.hardwareInputLevel = Self.level(id, scope: kAudioObjectPropertyScopeInput, elements: elements)
             snapshot.hardwareInputMuted = Self.muted(id, scope: kAudioObjectPropertyScopeInput)
         }
-        snapshot.processes = processes()
-        let own = getpid()
-        snapshot.devicesWithOtherOutput = snapshot.processes
-            .filter { $0.isPlaying && $0.pid != own }
-            .reduce(into: []) { $0.formUnion($1.outputDevices) }
         return snapshot
     }
 
     /// Every process that has audio open, with the app each plays for.
-    private func processes() -> [AudioProcess] {
-        let objects = (try? AudioObject.getArray(
+    /// Throws when the list cannot be read: "no answer" taken for "no apps"
+    /// would stop every app's strip and let it play at full level.
+    private func processes() throws -> [AudioProcess] {
+        let objects = try AudioObject.getArray(
             AudioObject.system, AudioObject.address(kAudioHardwarePropertyProcessObjectList), of: AudioObjectID.self
-        )) ?? []
+        )
         var result: [AudioProcess] = []
         var seen = Set<Int32>()
         for object in objects {
@@ -97,14 +106,14 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
                 owner: identity.owner
             ))
         }
-        identityLock.withLock { identities = identities.filter { seen.contains($0.key) } }
+        identityLock.withLock { identities.keep(only: seen) }
         return result
     }
 
     private func identity(of pid: Int32, bundleID: String) -> ProcessIdentity {
-        if let known = identityLock.withLock({ identities[pid] }) { return known }
+        if let known = identityLock.withLock({ identities.settled(pid) }) { return known }
         let fresh = resolver.identity(of: pid, bundleID: bundleID)
-        identityLock.withLock { identities[pid] = fresh }
+        identityLock.withLock { identities.learn(fresh, about: pid) }
         return fresh
     }
 
@@ -130,12 +139,15 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         )
     }
 
-    private static func defaultUID(_ selector: AudioObjectPropertySelector) -> DeviceUID? {
-        guard let id = try? AudioObject.get(
+    /// Nil when there is no such device; throws when the system gave no
+    /// answer, which is not the same.
+    private static func defaultUID(_ selector: AudioObjectPropertySelector) throws -> DeviceUID? {
+        let id = try AudioObject.get(
             AudioObject.system, AudioObject.address(selector), default: AudioObjectID(kAudioObjectUnknown)
-        ), id != kAudioObjectUnknown else { return nil }
-        let uid = try? AudioObject.getString(id, AudioObject.address(kAudioDevicePropertyDeviceUID))
-        return (uid?.isEmpty ?? true) ? nil : uid
+        )
+        guard id != kAudioObjectUnknown else { return nil }
+        let uid = try AudioObject.getString(id, AudioObject.address(kAudioDevicePropertyDeviceUID))
+        return uid.isEmpty ? nil : uid
     }
 
     /// The elements that carry a settable volume: the main element when the
@@ -228,7 +240,24 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         }
     }
 
+    /// Our sessions go on running through silence, and the system counts
+    /// running audio as a reason to keep the Mac awake. Whoever is really
+    /// playing keeps it awake on their own account, so ours must not: without
+    /// this the Mac never went to sleep by itself once something had played
+    /// (seen 2026-12-16). It belongs to this process alone and changes
+    /// nothing about the sound.
+    private static func letTheMacSleep() {
+        do {
+            try AudioObject.set(
+                AudioObject.system, AudioObject.address(kAudioHardwarePropertySleepingIsAllowed), UInt32(1)
+            )
+        } catch {
+            Log.engine.error("could not allow sleep while audio runs: \(Log.describe(error))")
+        }
+    }
+
     private func registerAll() {
+        Self.letTheMacSleep()
         if systemListeners.isEmpty {
             let system = AudioObject.system
             for selector in [
@@ -245,6 +274,7 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             }
             listen(system, AudioObject.address(kAudioHardwarePropertyServiceRestarted), into: &systemListeners) {
                 [weak self] in
+                Self.letTheMacSleep()
                 self?.registerDeviceListeners()
                 // Every process has a new object now, and a new object may
                 // carry an old one's number: start over, or it would be
@@ -260,6 +290,9 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         }
         registerDeviceListeners()
         registerProcessListeners()
+        // Whatever changed between the caller's first look and the listeners
+        // above was announced to nobody: have it look once more.
+        continuation?.yield(.topologyChanged)
     }
 
     /// One pair of listeners per process that has audio open: whether it is

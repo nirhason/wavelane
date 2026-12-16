@@ -371,10 +371,21 @@ import Testing
         #expect(hal.snapshotCount == before + 1)
     }
 
-    @Test func withNothingRunningTheSystemIsNeverScanned() async {
+    @Test func withNothingRunningTheSystemIsScannedOnceAMinute() async {
         let (engine, hal) = await makeEngine([Self.music])
         let before = hal.snapshotCount
-        for _ in 1...(Engine.ticksPerRefresh * 4) { await engine.tick() }
+        for _ in 1..<Engine.ticksPerIdleRefresh { await engine.tick() }
+        #expect(hal.snapshotCount == before)
+        await engine.tick()
+        #expect(hal.snapshotCount == before + 1)
+    }
+
+    @Test func inSilenceTheSystemIsScannedOnceAMinute() async {
+        let (engine, hal) = await makeEngine([audioProcess(10, Self.musicID, name: "Music", devices: ["builtin"])])
+        await engine.apply(.setAppVolume(Self.musicID, 0.5))
+        #expect(builder.sessions.count == 1)
+        let before = hal.snapshotCount
+        for _ in 1..<Engine.ticksPerIdleRefresh { await engine.tick() }
         #expect(hal.snapshotCount == before)
     }
 
