@@ -125,6 +125,17 @@ public struct AudioProcess: Sendable, Equatable {
     }
 }
 
+/// The volume control a device has of its own.
+public struct HardwareVolume: Sendable, Equatable {
+    public var level: Float
+    public var muted: Bool
+
+    public init(level: Float, muted: Bool) {
+        self.level = level
+        self.muted = muted
+    }
+}
+
 /// Everything the engine needs to know about the audio system at one instant.
 public struct HALSnapshot: Sendable, Equatable {
     public var devices: [DeviceInfo]
@@ -134,6 +145,9 @@ public struct HALSnapshot: Sendable, Equatable {
     /// Hardware level and mute of the default output; nil without hardware volume.
     public var hardwareOutputLevel: Float?
     public var hardwareOutputMuted: Bool?
+    /// The same for every output that has hardware volume, in use or not.
+    /// Only the one in use is listened to: another may have moved since.
+    public var hardwareOutputs: [DeviceUID: HardwareVolume] = [:]
     /// Hardware level and mute of the default input; nil without hardware volume.
     public var hardwareInputLevel: Float?
     public var hardwareInputMuted: Bool?

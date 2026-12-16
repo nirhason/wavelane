@@ -69,6 +69,10 @@ public struct EngineSnapshot: Sendable, Equatable {
     public var outputTone = Tone()
     /// False for an output that cannot be given one, and in Safe Mode.
     public var outputToneAvailable = false
+    /// The volume of every output whose volume can be set, the one in use
+    /// included. An output in software volume that is not in use carries
+    /// only the apps that were sent to it.
+    public var outputVolumes: [EndpointState] = []
 
     public init(
         devices: [DeviceInfo], output: EndpointState, input: EndpointState, systemOutputUID: DeviceUID?,
@@ -101,6 +105,9 @@ public enum EngineCommand: Sendable, Equatable {
     /// +1 / -1 per key press. A step is 1/16 of the slider; a fine step 1/64.
     case stepOutputLevel(Int, fine: Bool)
     case toggleOutputMute
+    /// The same two for any output, in use or not.
+    case stepVolume(of: DeviceUID, Int, fine: Bool)
+    case toggleMute(of: DeviceUID)
     case setInputLevel(Float)
     case setInputMuted(Bool)
     case requestCapturePermission
@@ -146,6 +153,8 @@ public enum EngineCommand: Sendable, Equatable {
 public actor Engine {
     public static let step: Float = 1.0 / 16
     public static let fineStep: Float = 1.0 / 64
+    /// Where an output comes back when nobody knows how loud it was.
+    static let levelAfterSilence: Float = 0.25
 
     private let hal: any HALClient
     private let builder: any SessionBuilding
@@ -206,6 +215,8 @@ public actor Engine {
     /// Apps whose strip is being kept that way, and until when.
     private var lingering: [String: ContinuousClock.Instant] = [:]
     /// The same for an output whose session was there only for its tone.
+    /// Outputs turned down to nothing by the mute key, and from what level.
+    private var silenced: [DeviceUID: Float] = [:]
     private var lingeringOutputs: [DeviceUID: ContinuousClock.Instant] = [:]
     /// The profile the user last saved or applied: of several that match
     /// what the apps sound like, this is the one shown as active.
@@ -415,7 +426,17 @@ public actor Engine {
         case let .stepOutputLevel(steps, fine):
             await setOutput(level: outputState().level + Float(steps) * (fine ? Self.fineStep : Self.step))
         case .toggleOutputMute:
-            await setOutput(muted: !outputState().muted)
+            if let uid = halState.defaultOutput { await toggleMute(of: uid) }
+        case let .stepVolume(uid, steps, fine):
+            // Nothing tells when the volume of an output that is not in use
+            // was changed elsewhere: look before stepping from it.
+            refreshHAL()
+            let state = volumeState(of: uid)
+            guard state.control != .unavailable else { break }
+            await setLevel(state.level + Float(steps) * (fine ? Self.fineStep : Self.step), of: uid)
+        case let .toggleMute(uid):
+            refreshHAL()
+            await toggleMute(of: uid)
         case let .setInputLevel(level):
             guard level.isFinite, let device = halState.device(halState.defaultInput),
                   device.hasHardwareInputVolume else { break }
@@ -514,12 +535,17 @@ public actor Engine {
         intended == nil || intended == halState.defaultOutput
     }
 
-    private func setOutput(level raw: Float) async {
-        guard raw.isFinite, let device = halState.device(halState.defaultOutput) else { return }
+    private func setOutput(level: Float) async {
+        if let uid = halState.defaultOutput { await setLevel(level, of: uid) }
+    }
+
+    private func setLevel(_ raw: Float, of uid: DeviceUID) async {
+        guard raw.isFinite, let device = halState.device(uid) else { return }
         let level = min(1, max(0, raw))
+        silenced[uid] = nil
         if device.hasHardwareOutputVolume {
             try? hal.setHardwareLevel(level, deviceUID: device.uid, scope: .output)
-            if level > 0, halState.hardwareOutputMuted == true {
+            if level > 0, halState.hardwareOutputs[device.uid]?.muted == true {
                 try? hal.setHardwareMuted(false, deviceUID: device.uid, scope: .output)
             }
             refreshHAL()
@@ -541,6 +567,37 @@ public actor Engine {
             entry.muted = muted
             await store(entry, for: device.uid)
         }
+    }
+
+    /// Mutes or un-mutes an output. Where a mute would not be heard, or
+    /// could not be seen and undone, its level goes to nothing instead and
+    /// comes back: an output with no mute switch, and one in software
+    /// volume that is not in use (see `GraphPlanner.softwareGain`).
+    private func toggleMute(of uid: DeviceUID) async {
+        guard let device = halState.device(uid) else { return }
+        let state = volumeState(of: uid)
+        guard state.control != .unavailable else { return }
+        if state.level == 0, let before = silenced[uid] {
+            await setLevel(before, of: uid)
+        } else if state.control == .hardware {
+            do {
+                try hal.setHardwareMuted(!state.muted, deviceUID: device.uid, scope: .output)
+                refreshHAL()
+            } catch {
+                await silence(uid, at: state.level)
+            }
+        } else if uid == halState.defaultOutput {
+            await setOutput(muted: !state.muted)
+        } else {
+            await silence(uid, at: state.level)
+        }
+    }
+
+    private func silence(_ uid: DeviceUID, at level: Float) async {
+        // Already at nothing, and nobody knows what it was before.
+        guard level > 0 else { return await setLevel(Self.levelAfterSilence, of: uid) }
+        await setLevel(0, of: uid)
+        silenced[uid] = level
     }
 
     private func setOutput(tone raw: Tone, of intended: DeviceUID?) async {
@@ -747,14 +804,19 @@ public actor Engine {
 
     // MARK: Snapshot
 
-    private func outputState() -> EndpointState {
-        guard let device = halState.device(halState.defaultOutput) else {
+    private func outputState() -> EndpointState { volumeState(of: halState.defaultOutput) }
+
+    private func volumeState(of uid: DeviceUID?) -> EndpointState {
+        guard let device = halState.device(uid) else {
             return EndpointState(deviceUID: nil, level: 0, muted: false, control: .unavailable)
         }
+        let isSilenced = silenced[device.uid] != nil
         if device.hasHardwareOutputVolume {
+            let volume = halState.hardwareOutputs[device.uid]
+            let level = volume?.level ?? 0
             return EndpointState(
-                deviceUID: device.uid, level: halState.hardwareOutputLevel ?? 0,
-                muted: halState.hardwareOutputMuted ?? false, control: .hardware
+                deviceUID: device.uid, level: level,
+                muted: volume?.muted ?? false || (isSilenced && level == 0), control: .hardware
             )
         }
         // In Safe Mode nothing of ours runs, so the volume is not ours to
@@ -763,7 +825,12 @@ public actor Engine {
             return EndpointState(deviceUID: device.uid, level: 1, muted: false, control: .unavailable)
         }
         let entry = config.softwareVolume[device.uid] ?? .init(level: 1, muted: false)
-        return EndpointState(deviceUID: device.uid, level: entry.level, muted: entry.muted, control: .software)
+        // A stored mute counts only on the output in use.
+        let muted = entry.muted && device.uid == halState.defaultOutput
+        return EndpointState(
+            deviceUID: device.uid, level: entry.level,
+            muted: muted || (isSilenced && entry.level == 0), control: .software
+        )
     }
 
     private func inputState() -> EndpointState {
@@ -789,7 +856,7 @@ public actor Engine {
             case .meter: break
             }
         }
-        return EngineSnapshot(
+        var snapshot = EngineSnapshot(
             devices: halState.devices, output: outputState(), input: inputState(),
             systemOutputUID: halState.systemOutput, capturePermission: permission,
             softwareVolumeStatus: status, superVolumeKeysEnabled: config.superVolumeKeysEnabled,
@@ -798,6 +865,10 @@ public actor Engine {
             ),
             safeMode: safeMode
         ).with(config, chosenProfile: chosenProfile)
+        snapshot.outputVolumes = halState.devices.filter { $0.isAlive && $0.outputChannels > 0 }
+            .map { volumeState(of: $0.uid) }
+            .filter { $0.control != .unavailable }
+        return snapshot
     }
 
     /// Every operation ends here, so the meters always read the sessions

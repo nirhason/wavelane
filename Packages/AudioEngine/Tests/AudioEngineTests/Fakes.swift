@@ -221,6 +221,11 @@ final class FakeHAL: HALClient, @unchecked Sendable {
                 result.hardwareOutputLevel = levels["output:\(device.uid)"] ?? 0.5
                 result.hardwareOutputMuted = mutes["output:\(device.uid)"] ?? false
             }
+            for device in devices where device.hasHardwareOutputVolume {
+                result.hardwareOutputs[device.uid] = HardwareVolume(
+                    level: levels["output:\(device.uid)"] ?? 0.5, muted: mutes["output:\(device.uid)"] ?? false
+                )
+            }
             if let device = result.device(defaultInput), device.hasHardwareInputVolume {
                 result.hardwareInputLevel = levels["input:\(device.uid)"] ?? 0.5
                 result.hardwareInputMuted = mutes["input:\(device.uid)"] ?? false
@@ -264,8 +269,13 @@ final class FakeHAL: HALClient, @unchecked Sendable {
         }
     }
 
+    /// Devices with a volume and no mute switch.
+    func simulateNoMute(_ uids: Set<DeviceUID>) { lock.withLock { withoutMute = uids } }
+    private var withoutMute: Set<DeviceUID> = []
+
     func setHardwareMuted(_ muted: Bool, deviceUID: DeviceUID, scope: VolumeScope) throws {
-        lock.withLock {
+        try lock.withLock {
+            guard !withoutMute.contains(deviceUID) else { throw HALError(operation: "no mute", status: -1) }
             muteLog.append(MuteCall(muted: muted, uid: deviceUID, scope: scope))
             mutes["\(scope == .output ? "output" : "input"):\(deviceUID)"] = muted
         }

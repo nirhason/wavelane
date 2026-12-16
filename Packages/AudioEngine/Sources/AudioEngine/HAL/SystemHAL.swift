@@ -45,10 +45,16 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         snapshot.defaultInput = Self.defaultUID(kAudioHardwarePropertyDefaultInputDevice)
         snapshot.systemOutput = Self.defaultUID(kAudioHardwarePropertyDefaultSystemOutputDevice)
 
-        if let uid = snapshot.defaultOutput, let id = AudioObject.device(forUID: uid),
-           let elements = Self.volumeElements(id, scope: kAudioObjectPropertyScopeOutput) {
-            snapshot.hardwareOutputLevel = Self.level(id, scope: kAudioObjectPropertyScopeOutput, elements: elements)
-            snapshot.hardwareOutputMuted = Self.muted(id, scope: kAudioObjectPropertyScopeOutput)
+        for device in devices where device.hasHardwareOutputVolume || device.uid == snapshot.defaultOutput {
+            guard let id = AudioObject.device(forUID: device.uid),
+                  let elements = Self.volumeElements(id, scope: kAudioObjectPropertyScopeOutput) else { continue }
+            let level = Self.level(id, scope: kAudioObjectPropertyScopeOutput, elements: elements)
+            let muted = Self.muted(id, scope: kAudioObjectPropertyScopeOutput)
+            if let level { snapshot.hardwareOutputs[device.uid] = HardwareVolume(level: level, muted: muted) }
+            if device.uid == snapshot.defaultOutput {
+                snapshot.hardwareOutputLevel = level
+                snapshot.hardwareOutputMuted = muted
+            }
         }
         if let uid = snapshot.defaultInput, let id = AudioObject.device(forUID: uid),
            let elements = Self.volumeElements(id, scope: kAudioObjectPropertyScopeInput) {
