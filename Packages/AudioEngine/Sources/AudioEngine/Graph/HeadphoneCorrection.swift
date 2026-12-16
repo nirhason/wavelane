@@ -59,7 +59,7 @@ public struct HeadphoneCorrection: Codable, Sendable, Equatable {
     }
 
     /// Whether there is anything to hear.
-    var isHeard: Bool { isOn && (preamp != 0 || filters.contains { $0.gain != 0 }) }
+    public var isHeard: Bool { isOn && (preamp != 0 || filters.contains { $0.gain != 0 }) }
 
     /// As it is kept, or nil for one that says nothing that can be used.
     func sanitized() -> HeadphoneCorrection? {

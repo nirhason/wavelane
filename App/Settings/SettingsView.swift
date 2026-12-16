@@ -173,6 +173,7 @@ private struct OutputsPage: View {
                 }
             }
         }
+        CorrectionSection(model: model)
         Section {
             ForEach(model.snapshot.devices.filter { $0.isAlive && $0.inputChannels > 0 }) { device in
                 HStack(spacing: 8) {
@@ -226,6 +227,70 @@ private struct OutputsPage: View {
             OutputSymbol(kind: device.outputKind, isBluetooth: device.transport == .bluetooth)
         } else {
             Image(systemName: "questionmark.circle").foregroundStyle(.secondary).frame(width: 24, height: 22)
+        }
+    }
+}
+
+/// Headphones evened out by their model, one correction for each output.
+private struct CorrectionSection: View {
+    let model: MixerModel
+    @State private var problem: String?
+
+    private var outputs: [DeviceInfo] { model.snapshot.devices.filter(\.supportsOutputTone) }
+
+    var body: some View {
+        Section {
+            ForEach(outputs) { device in
+                let correction = model.snapshot.corrections[device.uid]
+                HStack(spacing: 8) {
+                    OutputSymbol(kind: device.outputKind, isBluetooth: device.transport == .bluetooth)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(device.name)
+                        if let correction { Text(correction.name).font(.callout).foregroundStyle(.secondary) }
+                    }
+                    Spacer()
+                    Button(correction == nil ? "Import…" : "Replace…") { bringIn(for: device) }
+                        .accessibilityLabel("\(correction == nil ? "Import" : "Replace") the correction for \(device.name)")
+                    if let correction {
+                        Button("Remove", systemImage: "trash") { model.send(.setCorrection(nil, of: device.uid)) }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .help("Remove the correction")
+                            .accessibilityLabel("Remove the correction for \(device.name)")
+                        Toggle("Correction for \(device.name)", isOn: Binding(
+                            get: { correction.isOn },
+                            set: { on in
+                                var changed = correction
+                                changed.isOn = on
+                                model.send(.setCorrection(changed, of: device.uid))
+                            }
+                        ))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                    }
+                }
+            }
+        } header: {
+            Text("Headphone Correction")
+        } footer: {
+            Text("Evens out the sound of your model of headphones. Find the model on [autoeq.app](https://autoeq.app), download its ParametricEQ file and import it here.")
+                .settingsNote()
+        }
+        .alert("This file cannot be used", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(problem ?? "")
+        }
+    }
+
+    private func bringIn(for device: DeviceInfo) {
+        guard let url = CorrectionImport.chooseFile() else { return }
+        do {
+            model.send(.setCorrection(try CorrectionImport.read(url), of: device.uid))
+        } catch {
+            problem = CorrectionImport.explanation(error)
         }
     }
 }

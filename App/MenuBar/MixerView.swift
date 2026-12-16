@@ -30,8 +30,11 @@ struct MixerView: View {
 
     /// The list gives up the room that the output's equaliser takes.
     private var listHeight: CGFloat {
-        max(PanelMetrics.minimumListHeight, layout.maxListHeight - (outputToneOpen ? ToneEditor.height + 12 : 0))
+        max(PanelMetrics.minimumListHeight, layout.maxListHeight - (outputToneOpen ? Self.outputToneHeight + 12 : 0))
     }
+
+    /// What opens under the Output row.
+    static let outputToneHeight = ToneEditor.height + 4 + CorrectionLine.height
 
     var body: some View {
         Group {
@@ -77,7 +80,9 @@ struct MixerView: View {
                     },
                     onMute: { [output = snapshot.output.deviceUID] in model.send(.setOutputMuted($0, of: output)) },
                     tone: snapshot.outputToneAvailable ? (
-                        inUse: snapshot.outputTone.isSwitchedOn, isEditing: outputToneOpen,
+                        inUse: snapshot.outputTone.isSwitchedOn
+                            || snapshot.output.deviceUID.flatMap { snapshot.corrections[$0] }?.isHeard ?? false,
+                        isEditing: outputToneOpen,
                         onToggle: { layout.toneEditor = outputToneOpen ? nil : ToneEditorChoice.output }
                     ) : nil
                 )
@@ -86,11 +91,19 @@ struct MixerView: View {
                     // that one still on its way when another output comes
                     // into use is not taken for that output's.
                     let output = snapshot.output.deviceUID
-                    ToneEditor(
-                        name: model.device(output)?.name ?? "the output",
-                        engineTone: snapshot.outputTone, key: "tone:output", model: model, layout: layout,
-                        command: { .setOutputTone($0, of: output) }
-                    )
+                    let correction = output.flatMap { snapshot.corrections[$0] }
+                    VStack(spacing: 4) {
+                        ToneEditor(
+                            name: model.device(output)?.name ?? "the output",
+                            engineTone: snapshot.outputTone, key: "tone:output", model: model, layout: layout,
+                            command: { .setOutputTone($0, of: output) }
+                        )
+                        CorrectionLine(correction: correction, onSwitch: { on in
+                            guard var changed = correction, let output else { return }
+                            changed.isOn = on
+                            model.send(.setCorrection(changed, of: output))
+                        }, onChoose: onShowDevices)
+                    }
                     // A different output has a different tone: start afresh.
                     .id(output)
                     .transition(.reveal)

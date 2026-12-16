@@ -144,7 +144,7 @@ import Testing
         let underOutput = try await height(opening: ToneEditorChoice.output)
         #expect(closed > 300)
         #expect((ToneEditor.height...ToneEditor.height + 20).contains(underApp - closed))
-        #expect((ToneEditor.height...ToneEditor.height + 20).contains(underOutput - closed))
+        #expect((MixerView.outputToneHeight...MixerView.outputToneHeight + 20).contains(underOutput - closed))
     }
 
     @Test func closingItGivesTheRoomBack() async throws {

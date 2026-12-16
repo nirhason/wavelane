@@ -10,9 +10,10 @@ enum OutputNotice: Equatable {
 
     static func choose(for snapshot: EngineSnapshot) -> OutputNotice? {
         let volumeIsOurs = snapshot.output.control == .software
+        let correctionIsHeard = snapshot.output.deviceUID.flatMap { snapshot.corrections[$0] }?.isHeard ?? false
         // On an output with a volume of its own, our only session there is
         // the one that carries its equaliser and balance.
-        let toneIsHeard = snapshot.outputToneAvailable && !snapshot.outputTone.isFlat
+        let toneIsHeard = snapshot.outputToneAvailable && (!snapshot.outputTone.isFlat || correctionIsHeard)
         guard volumeIsOurs || toneIsHeard else { return nil }
         if snapshot.capturePermission == .denied {
             return volumeIsOurs ? .needsAccessForVolume : .needsAccessForTone

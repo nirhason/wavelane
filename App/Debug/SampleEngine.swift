@@ -67,6 +67,9 @@ final class SampleEngine: @unchecked Sendable {
             safeMode: safeMode
         )
         snapshot.outputToneAvailable = !safeMode
+        snapshot.corrections = ["headphones": HeadphoneCorrection(
+            name: "Sony WH-1000XM5", preamp: -6.2, filters: [.init(kind: .lowShelf, frequency: 105, gain: -4, q: 0.7)]
+        )]
         snapshot.outputVolumes = devices.filter { $0.outputChannels > 0 }.map {
             EndpointState(deviceUID: $0.uid, level: 0.5, muted: false, control: $0.hasHardwareOutputVolume ? .hardware : .software)
         }
