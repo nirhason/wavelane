@@ -57,7 +57,7 @@ public final class TapSession: RunningSession, @unchecked Sendable {
         let stats = io.stats()
         return SessionHealth(
             callbacks: stats.callbacks, inputPeak: stats.input_peak, nanGuardHits: stats.nan_guard_hits,
-            limiterReduction: stats.limiter_reduction
+            limiterReduction: stats.limiter_reduction, gaps: io.gaps()
         )
     }
 

@@ -62,6 +62,7 @@ struct sc_strip {
     std::atomic<float> meter_output_peak{0.0f};
     std::atomic<float> meter_limiter_low{1.0f};
     std::atomic<uint32_t> nan_guard_hits{0};
+    std::atomic<uint32_t> gaps{0};           // IO → control; cycles that did not follow on
 };
 
 namespace {
@@ -370,6 +371,10 @@ void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out) {
     out->limiter_reduction = strip->limiter_low.exchange(1.0f, std::memory_order_relaxed);
 }
 
+uint32_t sc_strip_gaps(sc_strip *strip) {
+    return strip->gaps.load(std::memory_order_relaxed);
+}
+
 void sc_strip_read_meter(sc_strip *strip, sc_strip_meter *out) {
     out->input_peak = strip->meter_input_peak.exchange(0.0f, std::memory_order_relaxed);
     out->output_peak = strip->meter_output_peak.exchange(0.0f, std::memory_order_relaxed);
@@ -562,6 +567,7 @@ OSStatus sc_strip_ioproc(AudioObjectID, const AudioTimeStamp *,
             const double late = began - strip->next_sample_time;
             if (strip->has_sample_time && !(late < kGapSeconds * strip->sample_rate && late > -kGapSeconds * strip->sample_rate)) {
                 ForgetEq(strip);
+                strip->gaps.fetch_add(1, std::memory_order_relaxed);
             }
             strip->next_sample_time = began + static_cast<double>(out_frames);
             strip->has_sample_time = true;

@@ -292,7 +292,7 @@ public actor Engine {
             let observed = await self.watchdog.tick()
             if self.ticks % Self.ticksPerHealthLine == 0 {
                 for (identity, health) in observed {
-                    Log.engine.notice("health \(Log.name(ofSession: identity), privacy: .public): callbacks \(health.callbacks), peak \(health.inputPeak), NaN guard \(health.nanGuardHits)")
+                    Log.engine.notice("health \(Log.name(ofSession: identity), privacy: .public): callbacks \(health.callbacks), peak \(health.inputPeak), NaN guard \(health.nanGuardHits), gaps \(health.gaps)")
                 }
             }
             // A session that had to be rebuilt may be one whose permission
@@ -636,6 +636,13 @@ public actor Engine {
             await reconciler.reconcile([])
             return
         }
+        // Keeping a strip never builds one: only an app whose strip is
+        // running now, and whose moment has not passed, is kept. Anything
+        // else that was waiting (the Mac slept, the app quit, it was left
+        // alone, its strip failed) is forgotten here.
+        let instant = now()
+        let stripped = Set(await reconciler.running.compactMap { $0.spec.kind == .app ? $0.spec.appID : nil })
+        lingering = lingering.filter { instant < $0.value && stripped.contains($0.key) }
         let keeping = Set(lingering.keys)
         let wanted = GraphPlanner.wants(
             config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID, keeping: keeping

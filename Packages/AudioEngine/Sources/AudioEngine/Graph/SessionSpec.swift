@@ -65,12 +65,18 @@ public struct SessionHealth: Sendable, Equatable {
     public var nanGuardHits: UInt32
     /// Lowest limiter gain since the previous read; 1 when it never acted.
     public var limiterReduction: Float
+    /// How often, since the session started, an audio cycle did not follow
+    /// on from the one before by the device's clock.
+    public var gaps: UInt32
 
-    public init(callbacks: UInt64, inputPeak: Float, nanGuardHits: UInt32, limiterReduction: Float = 1) {
+    public init(
+        callbacks: UInt64, inputPeak: Float, nanGuardHits: UInt32, limiterReduction: Float = 1, gaps: UInt32 = 0
+    ) {
         self.callbacks = callbacks
         self.inputPeak = inputPeak
         self.nanGuardHits = nanGuardHits
         self.limiterReduction = limiterReduction
+        self.gaps = gaps
     }
 }
 

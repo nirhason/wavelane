@@ -241,6 +241,22 @@ import Testing
         #expect(cycle(paused, silence, at: Double(tone.count) + 5 * Self.rate).allSatisfy { $0 == 0 })
     }
 
+    /// A gap is counted, so that a run on a real device can show whether
+    /// its clock ever looks like one while sound is playing.
+    @Test func gapsInTheCallbacksAreCounted() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let block = [Float](repeating: 0.1, count: 512)
+        _ = cycle(strip, block, at: 0)
+        _ = cycle(strip, block, at: 512)
+        _ = cycle(strip, block, at: 1024)
+        #expect(sc_strip_gaps(strip) == 0)
+        _ = cycle(strip, block, at: 1024 + 512 + 5 * Self.rate)
+        #expect(sc_strip_gaps(strip) == 1)
+        _ = cycle(strip, block, at: 1024 + 1024 + 5 * Self.rate)
+        #expect(sc_strip_gaps(strip) == 1)
+    }
+
     @Test func silenceComesOutAsExactSilence() {
         let strip = makeStrip()
         defer { sc_strip_destroy(strip) }

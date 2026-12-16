@@ -444,4 +444,56 @@ import Testing
         await engine.tick()
         #expect(strips.first?.stopCount == 0)
     }
+
+    // MARK: Keeping a strip never builds one
+
+    @Test func aStripThatLingeredIsNotBuiltAgainAfterSleep() async {
+        let (engine, _) = await makeEngine([Self.music])
+        await engine.apply(.setAppVolume(Self.musicID, 0.5))
+        await engine.apply(.setAppVolume(Self.musicID, 1))
+        await engine.apply(.systemWillSleep)
+        clock.advance(by: .seconds(600))
+        await engine.apply(.systemDidWake)
+        #expect(builder.makeCount == 1)
+        #expect(await apps(engine).first?.status == .inactive)
+    }
+
+    @Test func leavingAnAppAloneAndTakingItBackBuildsNoStripForAPlainApp() async {
+        let (engine, _) = await makeEngine([Self.music])
+        await engine.apply(.setAppVolume(Self.musicID, 0.5))
+        await engine.apply(.setAppVolume(Self.musicID, 1))
+        await engine.apply(.setAppExcluded(Self.musicID, true))
+        await engine.apply(.setAppExcluded(Self.musicID, false))
+        #expect(builder.makeCount == 1)
+    }
+
+    @Test func aPlainAppThatQuitsAndComesBackGetsNoStrip() async {
+        let (engine, hal) = await makeEngine([Self.music])
+        await engine.apply(.setAppVolume(Self.musicID, 0.5))
+        await engine.apply(.setAppVolume(Self.musicID, 1))
+        hal.simulateProcesses([])
+        hal.send(.processesChanged)
+        #expect(await eventually { strips.first?.stopCount == 1 })
+        hal.simulateProcesses([Self.music])
+        hal.send(.processesChanged)
+        #expect(await eventually { await apps(engine).first?.isPlaying == true })
+        #expect(builder.makeCount == 1)
+        #expect(await apps(engine).first?.status == .inactive)
+    }
+
+    /// With the permission not yet known, an app at plain settings is no
+    /// reason to go and ask for it again.
+    @Test func aLingeringAppDoesNotAskForThePermission() async {
+        probe.result = nil      // the test sound told nothing either way
+        let (engine, _) = await makeEngine([Self.music], permissionSettled: false)
+        await engine.apply(.setAppVolume(Self.musicID, 0.5))
+        await engine.waitForProbe()
+        let asked = probe.count
+        #expect(asked >= 1)
+        await engine.apply(.setAppVolume(Self.musicID, 1))
+        clock.advance(by: .seconds(2.8))
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(probe.count == asked)
+    }
 }

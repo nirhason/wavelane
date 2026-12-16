@@ -123,6 +123,12 @@ void sc_strip_set_balance(sc_strip *strip, float balance);
 /// Any non-realtime thread; lock-free. Peaks reset on read.
 void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out);
 
+/// Any thread; lock-free. How many cycles of sc_strip_ioproc, since the
+/// strip was made, did not follow on from the one before by the device's
+/// clock. Each one empties the equaliser's filters; while sound plays
+/// without a break this stays where it is.
+uint32_t sc_strip_gaps(sc_strip *strip);
+
 /// Any non-realtime thread; lock-free. Resets what it read.
 void sc_strip_read_meter(sc_strip *strip, sc_strip_meter *out);
 

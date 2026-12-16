@@ -219,6 +219,13 @@ final class TapIO: @unchecked Sendable {
         return stats
     }
 
+    /// How often a cycle did not follow on from the one before.
+    func gaps() -> UInt32 {
+        lock.lock()
+        defer { lock.unlock() }
+        return strip.map { sc_strip_gaps($0) } ?? 0
+    }
+
     /// Immediate, ordered teardown; safe to call twice. Fade out before this.
     /// The strip is freed last: AudioDeviceStop does not return while a cycle
     /// is still in the IOProc.
