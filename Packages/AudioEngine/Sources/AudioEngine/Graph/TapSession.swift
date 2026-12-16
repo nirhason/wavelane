@@ -1,13 +1,15 @@
 import CoreAudio
 import Foundation
 
-/// A session on the real audio system. All three kinds are one tap read by
+/// A session on the real audio system. Every kind is one tap read by
 /// one IOProc; they differ in what is tapped and whether it is muted:
 ///
 /// - an output's software volume taps everything playing to the device,
 ///   except this app and the apps that have a strip of their own, muted;
 /// - an app's strip taps that app's processes, muted, and re-renders them;
-/// - a meter session taps an app's processes without muting and renders nothing.
+/// - a meter session taps an app's processes without muting and renders nothing;
+/// - an app's copy and a mirror tap what the strip and the output's session
+///   tap, without muting, and render it on another output.
 public final class TapSession: RunningSession, @unchecked Sendable {
     private let io: TapIO
     private let lock = NSLock()
@@ -118,7 +120,11 @@ public struct SystemSessionBuilder: SessionBuilding {
             guard !processes.isEmpty else { throw SessionError.noProcesses }
             tap = CATapDescription(stereoMixdownOfProcesses: processes)
             tap.muteBehavior = .mutedWhenTapped
-        case .meter:
+        case .mirror:
+            guard let source = spec.sourceUID else { throw SessionError.deviceNotFound("") }
+            tap = CATapDescription(excludingProcesses: processes, deviceUID: source, stream: 0)
+            tap.muteBehavior = .unmuted
+        case .meter, .appCopy:
             guard !processes.isEmpty else { throw SessionError.noProcesses }
             tap = CATapDescription(stereoMixdownOfProcesses: processes)
             tap.muteBehavior = .unmuted
@@ -144,13 +150,13 @@ public struct SystemSessionBuilder: SessionBuilding {
 
     /// The process objects a tap of this kind is given.
     ///
-    /// An output's tap lists what it leaves out, and our own process is
+    /// An output's tap, or a mirror's, lists what it leaves out, and our own process is
     /// always among them: tapped, we would capture and mute what we render.
     /// For the same reason an app's tap never holds our own process.
     static func tapProcesses(
         for kind: SessionSpec.Kind, own: AudioObjectID, objects: [AudioObjectID]
     ) -> [AudioObjectID] {
         let others = objects.filter { $0 != own }
-        return kind == .deviceVolume ? [own] + others : others
+        return kind == .deviceVolume || kind == .mirror ? [own] + others : others
     }
 }

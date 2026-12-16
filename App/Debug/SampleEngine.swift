@@ -135,6 +135,9 @@ final class SampleEngine: @unchecked Sendable {
             case let .setAppHidden(id, hidden): change(id) { $0.hidden = hidden }
             case let .setAppExcluded(id, excluded):
                 change(id) { $0.exclusion = excluded ? .user : nil }
+            case let .setVolume(level, uid): changeOutput(uid) { $0.level = level; $0.muted = false }
+            case let .setAlsoOutputs(list): snapshot.alsoOutputs = list
+            case let .setAppAlsoOutputs(id, list): change(id) { $0.alsoOutputs = list }
             case let .setAppOutput(id, uid): change(id) { $0.outputDeviceUID = uid }
             case let .retryApp(id): change(id) { $0.status = .running }
             case .leaveSafeMode: snapshot.safeMode = false

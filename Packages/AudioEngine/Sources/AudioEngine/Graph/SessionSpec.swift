@@ -14,6 +14,12 @@ public struct SessionSpec: Sendable, Equatable {
         case app
         /// Listens to one app for its level meter. Mutes nothing, renders nothing.
         case meter
+        /// An app's sound on a second output, at the same time. Its tap does
+        /// not mute: the first output plays on whatever becomes of this one.
+        case appCopy
+        /// The same for everything that plays to the output in use, except
+        /// the apps that have a copy of their own.
+        case mirror
     }
 
     public let kind: Kind
@@ -22,7 +28,8 @@ public struct SessionSpec: Sendable, Equatable {
     public var gain: Float
     /// The app's bundle identifier; nil for a device session.
     public let appID: String?
-    /// For an app or a meter: the processes that are tapped. For a device:
+    /// For an app, its copy or a meter: the processes that are tapped. For a
+    /// device or a mirror:
     /// the processes left out of its tap, because a strip of their own
     /// renders them. Ascending.
     public var processes: [Int32]
@@ -36,11 +43,15 @@ public struct SessionSpec: Sendable, Equatable {
     /// connected there. Only one that is heard. Applied live.
     public var correction: HeadphoneCorrection?
 
+    /// For a mirror: the output whose sound it repeats.
+    public let sourceUID: DeviceUID?
+
     public init(
         kind: Kind, deviceUID: DeviceUID, sampleRate: Double, gain: Float,
         appID: String? = nil, processes: [Int32] = [], tone: Tone = Tone(), outputTone: Tone = Tone(),
-        correction: HeadphoneCorrection? = nil
+        correction: HeadphoneCorrection? = nil, sourceUID: DeviceUID? = nil
     ) {
+        self.sourceUID = sourceUID
         self.correction = correction
         self.tone = tone
         self.outputTone = outputTone
@@ -58,6 +69,7 @@ public struct SessionSpec: Sendable, Equatable {
     public var identity: String {
         // Never trap on a rate a driver made up (NaN, infinity).
         let rate = Int(exactly: sampleRate.rounded()) ?? 0
+        if let sourceUID { return "\(kind.rawValue):\(sourceUID)>\(deviceUID):\(rate)" }
         guard let appID else { return "\(kind.rawValue):\(deviceUID):\(rate)" }
         return "\(kind.rawValue):\(appID)@\(deviceUID):\(rate)"
     }
@@ -65,7 +77,7 @@ public struct SessionSpec: Sendable, Equatable {
     /// What the session is about, whatever device or rate it runs at. A new
     /// spec with the subject of a running session replaces that session.
     var subject: String {
-        "\(kind.rawValue):\(appID ?? deviceUID)"
+        kind == .appCopy ? "\(kind.rawValue):\(appID ?? "")@\(deviceUID)" : "\(kind.rawValue):\(appID ?? deviceUID)"
     }
 }
 

@@ -38,6 +38,7 @@ extension EngineSnapshot {
             copy.outputTone = Tone()
         }
         copy.corrections = config.corrections
+        copy.alsoOutputs = config.alsoOutputs
         copy.profiles = config.profiles.keys.sorted()
         let sounds = config.currentSounds
         let matching = copy.profiles.filter { config.profiles[$0] == sounds }
@@ -70,6 +71,11 @@ public struct EngineSnapshot: Sendable, Equatable {
     public var outputTone = Tone()
     /// The headphone corrections, by the output each belongs to.
     public var corrections: [DeviceUID: HeadphoneCorrection] = [:]
+    /// The outputs chosen to play along with the one in use, whether or not
+    /// they are connected; the one in use may be among them.
+    public var alsoOutputs: [DeviceUID] = []
+    /// Those of them whose session keeps failing.
+    public var alsoOutputsStopped: Set<DeviceUID> = []
     /// False for an output that cannot be given one, and in Safe Mode.
     public var outputToneAvailable = false
     /// The volume of every output whose volume can be set, the one in use
@@ -111,6 +117,10 @@ public enum EngineCommand: Sendable, Equatable {
     /// +1 / -1 per key press. A step is 1/16 of the slider; a fine step 1/64.
     case stepOutputLevel(Int, fine: Bool)
     case toggleOutputMute
+    /// The volume of any output, in use or not.
+    case setVolume(Float, of: DeviceUID)
+    /// Which outputs play along with the one in use.
+    case setAlsoOutputs([DeviceUID])
     /// The same two for any output, in use or not.
     case stepVolume(of: DeviceUID, Int, fine: Bool)
     case toggleMute(of: DeviceUID)
@@ -131,6 +141,8 @@ public enum EngineCommand: Sendable, Equatable {
     /// Send the app's sound to this output, or, with nil, let it play
     /// wherever the app itself plays.
     case setAppOutput(String, DeviceUID?)
+    /// The outputs an app plays on besides its own.
+    case setAppAlsoOutputs(String, [DeviceUID])
     /// Try again after an app's strip was quarantined.
     case retryApp(String)
     /// The mixer panel opened or closed. Level meters run only while it is open.
@@ -519,6 +531,15 @@ public actor Engine {
             await setOutput(level: outputState().level + Float(steps) * (fine ? Self.fineStep : Self.step))
         case .toggleOutputMute:
             if let uid = halState.defaultOutput { await toggleMute(of: uid) }
+        case let .setVolume(level, uid):
+            await setLevel(level, of: uid)
+        case let .setAlsoOutputs(list):
+            let cleaned = Config.cleaned(list)
+            guard cleaned != config.alsoOutputs else { break }
+            Log.engine.notice("playing along: \(cleaned.count) output(s)")
+            config.alsoOutputs = cleaned
+            save()
+            await replan()
         case let .stepVolume(uid, steps, fine):
             // Nothing tells when the volume of an output that is not in use
             // was changed elsewhere: look before stepping from it.
@@ -554,7 +575,7 @@ public actor Engine {
             // And not in Safe Mode: the probe plays and listens to a sound.
             if !safeMode, await reconciler.running.isEmpty { startProbe(.ask) }
         case .retrySoftwareVolume:
-            await retry { $0.kind == .deviceVolume }
+            await retry { $0.kind == .deviceVolume || $0.kind == .mirror }
         case let .setAppVolume(id, volume):
             guard volume.isFinite else { break }
             let clamped = min(BoostMapping.maximum, max(0, volume))
@@ -577,8 +598,10 @@ public actor Engine {
         case let .setAppOutput(id, uid):
             Log.engine.notice("app output: \(uid.map { Log.tag($0) } ?? "its own")")
             await updateApp(id) { $0.outputDeviceUID = uid?.isEmpty == false ? uid : nil }
+        case let .setAppAlsoOutputs(id, list):
+            await updateApp(id) { $0.alsoOutputs = Config.cleaned(list) }
         case let .retryApp(id):
-            await retry { $0.kind == .app && $0.appID == id }
+            await retry { ($0.kind == .app || $0.kind == .appCopy) && $0.appID == id }
         case let .setPanelOpen(open):
             guard open != panelOpen else { break }
             panelOpen = open
@@ -1070,10 +1093,19 @@ public actor Engine {
     private func makeSnapshot() async -> EngineSnapshot {
         var status = SessionStatus.inactive
         var appStatuses: [String: SessionStatus] = [:]
+        var stopped: Set<DeviceUID> = []
         for spec in plan {
             switch spec.kind {
             case .deviceVolume: status = await reconciler.status(of: spec.identity)
-            case .app: if let appID = spec.appID { appStatuses[appID] = await reconciler.status(of: spec.identity) }
+            case .app:
+                if let appID = spec.appID, appStatuses[appID] == nil { appStatuses[appID] = await reconciler.status(of: spec.identity) }
+            case .appCopy:
+                // Before the app's strip in the plan. What matters of a copy
+                // is that it stopped: the row then offers to try again.
+                let copy = await reconciler.status(of: spec.identity)
+                if case .quarantined = copy, let appID = spec.appID { appStatuses[appID] = copy }
+            case .mirror:
+                if case .quarantined = await reconciler.status(of: spec.identity) { stopped.insert(spec.deviceUID) }
             case .meter: break
             }
         }
@@ -1086,6 +1118,7 @@ public actor Engine {
             ),
             safeMode: safeMode
         ).with(config, chosenProfile: chosenProfile)
+        snapshot.alsoOutputsStopped = stopped
         snapshot.outputVolumes = halState.devices.filter { $0.isAlive && $0.outputChannels > 0 }
             .map { volumeState(of: $0.uid) }
             .filter { $0.control != .unavailable }

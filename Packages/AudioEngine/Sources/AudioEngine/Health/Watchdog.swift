@@ -24,7 +24,12 @@ struct PlaybackFacts: Sendable, Equatable {
             // own were taken out of its tap.
             let leftOut = Set(spec.processes)
             return playing.contains { !leftOut.contains($0.key) && $0.value.contains(spec.deviceUID) }
-        case .app:
+        case .mirror:
+            let leftOut = Set(spec.processes)
+            return playing.contains { playing in
+                !leftOut.contains(playing.key) && spec.sourceUID.map(playing.value.contains) ?? false
+            }
+        case .app, .appCopy:
             return spec.processes.contains { playing[$0] != nil }
         case .meter:
             // It only listens. If it hears nothing the meter shows nothing;

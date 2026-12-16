@@ -6,8 +6,14 @@ public struct AppSound: Codable, Sendable, Equatable {
     public var muted: Bool
     public var outputDeviceUID: DeviceUID?
     public var tone: Tone
+    /// The outputs the app plays on besides its own.
+    public var alsoOutputs: [DeviceUID]
 
-    public init(volume: Float = 1, muted: Bool = false, outputDeviceUID: DeviceUID? = nil, tone: Tone = Tone()) {
+    public init(
+        volume: Float = 1, muted: Bool = false, outputDeviceUID: DeviceUID? = nil, tone: Tone = Tone(),
+        alsoOutputs: [DeviceUID] = []
+    ) {
+        self.alsoOutputs = alsoOutputs
         self.volume = volume
         self.muted = muted
         self.outputDeviceUID = outputDeviceUID
@@ -15,7 +21,7 @@ public struct AppSound: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case volume, muted, tone
+        case volume, muted, tone, alsoOutputs
         case outputDeviceUID = "outputDevice"
     }
 
@@ -25,16 +31,18 @@ public struct AppSound: Codable, Sendable, Equatable {
         muted = try container.decodeIfPresent(Bool.self, forKey: .muted) ?? false
         outputDeviceUID = try container.decodeIfPresent(DeviceUID.self, forKey: .outputDeviceUID)
         tone = (try? container.decodeIfPresent(Tone.self, forKey: .tone)) ?? Tone()
+        alsoOutputs = (try? container.decodeIfPresent([DeviceUID].self, forKey: .alsoOutputs)) ?? []
     }
 
     /// True when this says nothing an app would not sound like anyway.
-    public var isDefault: Bool { volume == 1 && !muted && outputDeviceUID == nil && tone == Tone() }
+    public var isDefault: Bool { volume == 1 && !muted && outputDeviceUID == nil && tone == Tone() && alsoOutputs.isEmpty }
 
     /// Values a damaged file could carry, brought back in range.
     func sanitized() -> AppSound {
         AppSound(
             volume: volume.isFinite ? min(BoostMapping.maximum, max(0, volume)) : 1, muted: muted,
-            outputDeviceUID: outputDeviceUID?.isEmpty == true ? nil : outputDeviceUID, tone: tone.sanitized()
+            outputDeviceUID: outputDeviceUID?.isEmpty == true ? nil : outputDeviceUID, tone: tone.sanitized(),
+            alsoOutputs: Config.cleaned(alsoOutputs)
         )
     }
 }
@@ -56,11 +64,15 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var outputDeviceUID: DeviceUID?
     /// The app's equaliser and balance.
     public var tone: Tone
+    /// The outputs the app plays on at the same time, besides the one above.
+    public var alsoOutputs: [DeviceUID]
 
     public init(
         volume: Float = 1, muted: Bool = false, pinned: Bool = false, hidden: Bool = false,
-        excluded: Bool? = nil, name: String = "", outputDeviceUID: DeviceUID? = nil, tone: Tone = Tone()
+        excluded: Bool? = nil, name: String = "", outputDeviceUID: DeviceUID? = nil, tone: Tone = Tone(),
+        alsoOutputs: [DeviceUID] = []
     ) {
+        self.alsoOutputs = alsoOutputs
         self.tone = tone
         self.volume = volume
         self.muted = muted
@@ -72,7 +84,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case volume, muted, pinned, hidden, excluded, name, tone
+        case volume, muted, pinned, hidden, excluded, name, tone, alsoOutputs
         case outputDeviceUID = "outputDevice"
     }
 
@@ -86,16 +98,18 @@ public struct AppSettings: Codable, Sendable, Equatable {
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
         outputDeviceUID = try container.decodeIfPresent(DeviceUID.self, forKey: .outputDeviceUID)
         tone = (try? container.decodeIfPresent(Tone.self, forKey: .tone)) ?? Tone()
+        alsoOutputs = (try? container.decodeIfPresent([DeviceUID].self, forKey: .alsoOutputs)) ?? []
     }
 
     /// The part of these settings that a profile keeps.
     public var sound: AppSound {
-        get { AppSound(volume: volume, muted: muted, outputDeviceUID: outputDeviceUID, tone: tone) }
+        get { AppSound(volume: volume, muted: muted, outputDeviceUID: outputDeviceUID, tone: tone, alsoOutputs: alsoOutputs) }
         set {
             volume = newValue.volume
             muted = newValue.muted
             outputDeviceUID = newValue.outputDeviceUID
             tone = newValue.tone
+            alsoOutputs = newValue.alsoOutputs
         }
     }
 
@@ -103,6 +117,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// The remembered name alone is not a setting.
     public var isDefault: Bool {
         volume == 1 && !muted && !pinned && !hidden && excluded == nil && outputDeviceUID == nil && tone == Tone()
+            && alsoOutputs.isEmpty
     }
 
     /// Whether the strip changes what the app sounds like.
@@ -146,6 +161,10 @@ public struct Config: Codable, Sendable, Equatable {
     /// version 3 and later, like `outputTone`.
     public var corrections: [DeviceUID: HeadphoneCorrection]
 
+    /// The outputs that play whatever the output in use plays, at the same
+    /// time. Kept while one of them is unplugged.
+    public var alsoOutputs: [DeviceUID]
+
     public static let profileLimit = 20
     public static let profileNameLimit = 40
 
@@ -158,10 +177,11 @@ public struct Config: Codable, Sendable, Equatable {
         profiles = [:]
         outputTone = [:]
         corrections = [:]
+        alsoOutputs = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, softwareVolume, superVolumeKeysEnabled, apps, outputPriority, profiles, outputTone, corrections
+        case version, softwareVolume, superVolumeKeysEnabled, apps, outputPriority, profiles, outputTone, corrections, alsoOutputs
     }
 
     private struct AnyKey: CodingKey {
@@ -220,6 +240,7 @@ public struct Config: Codable, Sendable, Equatable {
             }
         }
         corrections = fixes
+        alsoOutputs = (try? container.decodeIfPresent([DeviceUID].self, forKey: .alsoOutputs)) ?? []
     }
 
     /// Values a hand-edited or damaged file could carry, brought back in range.
@@ -232,9 +253,11 @@ public struct Config: Codable, Sendable, Equatable {
             settings.volume = settings.volume.isFinite ? min(BoostMapping.maximum, max(0, settings.volume)) : 1
             if settings.outputDeviceUID?.isEmpty == true { settings.outputDeviceUID = nil }
             settings.tone = settings.tone.sanitized()
+            settings.alsoOutputs = Self.cleaned(settings.alsoOutputs)
             if !entry.key.isEmpty, !settings.isDefault { result[entry.key] = settings }
         }
         copy.outputPriority = Self.cleaned(outputPriority)
+        copy.alsoOutputs = Self.cleaned(alsoOutputs)
         copy.profiles = profiles.reduce(into: [:]) { result, entry in
             guard let name = Self.profileName(entry.key) else { return }
             result[name] = entry.value.reduce(into: [:]) { sounds, app in

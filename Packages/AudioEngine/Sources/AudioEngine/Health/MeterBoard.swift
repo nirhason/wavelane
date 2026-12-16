@@ -16,7 +16,8 @@ public final class MeterBoard: @unchecked Sendable {
     init() {}
 
     func set(_ sessions: [any RunningSession]) {
-        let fresh = sessions.map { (key: $0.spec.appID ?? Self.outputKey, session: $0) }
+        // What plays on a second output is metered where it plays first.
+        let fresh = sessions.filter { $0.spec.kind != .appCopy && $0.spec.kind != .mirror }.map { (key: $0.spec.appID ?? Self.outputKey, session: $0) }
         lock.withLock { sources = fresh }
     }
 

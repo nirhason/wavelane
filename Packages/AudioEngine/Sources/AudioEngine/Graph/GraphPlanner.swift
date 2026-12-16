@@ -37,7 +37,13 @@ public enum GraphPlanner {
             }
         }
 
+        // The outputs that repeat the one in use.
+        let main = snapshot.device(snapshot.defaultOutput)
+        let repeating = alsoOutputs(config.alsoOutputs, besides: main, in: snapshot)
+
         var strips: [SessionSpec] = []
+        var copies: [SessionSpec] = []
+        var leftOutOfMirrors: [Int32] = []
         var meters: [SessionSpec] = []
         var leftOutOfDeviceTap: [Int32] = []
 
@@ -55,12 +61,37 @@ public enum GraphPlanner {
                    !ExclusionPolicy.excludedAppsFollowDeviceVolume || !deviceSession.device.supportsSoftwareVolume {
                     leftOutOfDeviceTap += group.pids
                 }
+                // To repeat it elsewhere is not to leave it alone.
+                leftOutOfMirrors += group.pids
                 continue
             }
             let target = redirectTarget(settings, from: source, in: snapshot)
             guard let device = target ?? source, device.supportsAppSessions else { continue }
 
-            if settings.changesSound || target != nil || keeping.contains(group.bundleID) {
+            let hasStrip = settings.changesSound || target != nil || keeping.contains(group.bundleID)
+            // A mirror would repeat the app as it was before its strip: an
+            // app with a strip is repeated by copies of its own.
+            if hasStrip { leftOutOfMirrors += group.pids }
+            let isOnMain = device.uid == main?.uid
+            let own = alsoOutputs(settings.alsoOutputs, besides: device, in: snapshot)
+            let others = repeating.filter { output in !own.contains { $0.uid == output.uid } }
+            let places: [DeviceInfo] = if hasStrip {
+                isOnMain ? own + others : own
+            } else {
+                // The mirrors already carry it to the others.
+                isOnMain ? own.filter { output in !repeating.contains { $0.uid == output.uid } } : own
+            }
+            for place in places {
+                copies.append(SessionSpec(
+                    kind: .appCopy, deviceUID: place.uid, sampleRate: place.sampleRate,
+                    gain: (settings.muted ? 0 : BoostMapping.gain(forVolume: settings.volume))
+                        * softwareGain(of: place, config: config, inUse: false),
+                    appID: group.bundleID, processes: group.pids, tone: settings.tone.applied,
+                    outputTone: outputTone(of: place, config: config), correction: correction(of: place, config: config)
+                ))
+            }
+
+            if hasStrip {
                 var gain = settings.muted ? 0 : BoostMapping.gain(forVolume: settings.volume)
                 if let deviceSession, deviceSession.device.uid == source?.uid {
                     // The strip mutes the app where it plays, so that
@@ -101,7 +132,17 @@ public enum GraphPlanner {
             }
         }
 
-        var specs = strips + meters
+        // Copies first: the mirrors let go of an app as soon as anything new
+        // runs, and its copy has to be there by then.
+        var specs = copies + strips + meters
+        for place in repeating {
+            specs.append(SessionSpec(
+                kind: .mirror, deviceUID: place.uid, sampleRate: place.sampleRate,
+                gain: softwareGain(of: place, config: config, inUse: false),
+                processes: leftOutOfMirrors.sorted(), outputTone: outputTone(of: place, config: config),
+                correction: correction(of: place, config: config), sourceUID: main?.uid
+            ))
+        }
         if let deviceSession {
             specs.append(SessionSpec(
                 kind: .deviceVolume, deviceUID: deviceSession.device.uid,
@@ -154,6 +195,13 @@ public enum GraphPlanner {
         guard let target = snapshot.device(settings.outputDeviceUID), target.supportsAppSessions,
               target.uid != source?.uid else { return nil }
         return target
+    }
+
+    /// The outputs of this list that can play now, besides the one where the
+    /// sound is heard anyway. None at all where there is no such one.
+    static func alsoOutputs(_ list: [DeviceUID], besides first: DeviceInfo?, in snapshot: HALSnapshot) -> [DeviceInfo] {
+        guard let first else { return [] }
+        return list.compactMap(snapshot.device).filter { $0.uid != first.uid && $0.supportsAppSessions }
     }
 
     /// What an output's saved software volume makes of a sound played there.
