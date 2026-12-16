@@ -102,6 +102,8 @@ final class StatusItemController {
         // while there is someone to look at them.
         model.send(.setPanelOpen(true))
         model.meters.start()
+        // Asks macOS, which may take its time: the panel is there first.
+        DispatchQueue.main.async { [model] in model.alertVolume.refresh() }
     }
 
     private func closePanel() {
@@ -191,9 +193,17 @@ final class StatusItemController {
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main, using: close
         ))
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: close
-        ))
+        // The panel does not make this the active app, so Command-Tab is
+        // seen only as another app becoming active. And nobody looks at it
+        // once the display sleeps or another user has the screen.
+        for name in [
+            NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+        ] {
+            observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+                forName: name, object: nil, queue: .main, using: close
+            ))
+        }
     }
 
     private func removeDismissal() {

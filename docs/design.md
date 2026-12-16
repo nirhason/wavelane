@@ -301,6 +301,11 @@ The rules that define it:
   report, then opens a new issue on GitHub and shows the file in Finder for
   the user to attach. The app sends nothing itself, and has no crash service:
   it would need a server and the user's trust.
+- **The volume of sound effects** (asked for by the owner, 2026-12-16). The
+  Sound Effects row sets macOS's own alert volume (`AlertVolume`), through the
+  `set volume` command, the one public way to it: no permission, and no
+  change to the engine. It is a part of the output's volume, so alerts cannot
+  be louder than the output is set to.
 - **Shortcuts** (`Shortcuts`). Option with the volume keys moves to the next
   or previous output or app: the HUD's list opens and the mark moves in it,
   as Command-Tab does. Shift-Option makes small steps, as in macOS. All are

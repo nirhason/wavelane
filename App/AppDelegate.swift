@@ -120,6 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settings = settings
         controller.onShowSettings = { settings.show() }
         onboarding.showIfFirstLaunch()
+        // The first look takes macOS a sixth of a second: not when the panel
+        // opens, which must be at once.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { model.alertVolume.refresh() }
 
         #if DEBUG
         showDevelopmentAids(controller: controller)
@@ -227,6 +230,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak tap] _ in
             MainActor.assumeIsolated { tap?.syncWithPermission() }
         }
+        // Lets macOS do it together with other work.
+        permissionTimer?.tolerance = 1
     }
 
     /// Shortcuts that the user put on ordinary keys.
@@ -248,8 +253,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func forwardSleepAndWake(model: MixerModel) {
         let center = NSWorkspace.shared.notificationCenter
-        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak model] _ in
-            MainActor.assumeIsolated { model?.send(.systemWillSleep) }
+        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self, weak model] _ in
+            MainActor.assumeIsolated {
+                self?.hotKeys?.stopRepeating()
+                model?.send(.systemWillSleep)
+            }
         })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak model] _ in
             MainActor.assumeIsolated { model?.send(.systemDidWake) }

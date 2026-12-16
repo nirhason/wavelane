@@ -11,6 +11,7 @@ enum PanelRenderer {
     static func run(model: MixerModel, folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         model.meters.start()
+        model.alertVolume.refresh()
         let installed = InstalledApps.scan([URL(fileURLWithPath: "/System/Applications")])
         var windows: [NSWindow] = []
         var jobs: [(NSView, URL)] = []

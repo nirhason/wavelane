@@ -50,6 +50,7 @@ final class MixerModel {
     let presets: SavedPresets
     let volumeKeys: VolumeKeys
     let shortcuts: Shortcuts
+    let alertVolume: AlertVolume
 
     /// The snapshot as the engine gave it; see `AppPresentation`.
     @ObservationIgnored private var engineSnapshot: EngineSnapshot?
@@ -58,19 +59,21 @@ final class MixerModel {
     convenience init(engine: Engine) {
         self.init(
             backend: MixerBackend(engine: engine), runningApps: RunningApps(), presets: SavedPresets(defaults: .standard),
-            volumeKeys: VolumeKeys(defaults: .standard), shortcuts: Shortcuts(defaults: .standard)
+            volumeKeys: VolumeKeys(defaults: .standard), shortcuts: Shortcuts(defaults: .standard),
+            alertVolume: AlertVolume(store: .system, defaults: .standard)
         )
     }
 
     /// Without `runningApps`, an app is open when the engine says so.
     init(
         backend: MixerBackend, runningApps: RunningApps? = nil, presets: SavedPresets? = nil,
-        volumeKeys: VolumeKeys? = nil, shortcuts: Shortcuts? = nil
+        volumeKeys: VolumeKeys? = nil, shortcuts: Shortcuts? = nil, alertVolume: AlertVolume? = nil
     ) {
         self.runningApps = runningApps
         self.presets = presets ?? SavedPresets()
         self.volumeKeys = volumeKeys ?? VolumeKeys()
         self.shortcuts = shortcuts ?? Shortcuts()
+        self.alertVolume = alertVolume ?? AlertVolume(store: .inMemory(0.4))
         meters = MeterModel(source: backend.meters)
         // One consumer, so commands reach the engine in the order they were sent.
         let (stream, continuation) = AsyncStream.makeStream(of: Request.self)

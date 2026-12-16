@@ -7,7 +7,7 @@ struct EndpointRow: View {
     let isInput: Bool
     let devices: [DeviceInfo]
     let selected: DeviceInfo?
-    /// Nil for a row with a device choice only (Sound Effects).
+    /// Nil for a row with a device choice only.
     let state: EndpointState?
     var meter: () -> MeterReading = { .silent }
     let onSelect: (DeviceUID) -> Void

@@ -104,8 +104,10 @@ struct MixerView: View {
                 EndpointRow(
                     title: "Sound Effects", isInput: false,
                     devices: model.outputDevices, selected: model.device(snapshot.systemOutputUID),
-                    state: nil,
-                    onSelect: { model.send(.selectDevice($0, role: .systemOutput)) }
+                    state: model.alertVolume.state,
+                    onSelect: { model.send(.selectDevice($0, role: .systemOutput)) },
+                    onLevel: { model.alertVolume.set($0, final: $1) },
+                    onMute: { model.alertVolume.setMuted($0) }
                 )
             }
 
