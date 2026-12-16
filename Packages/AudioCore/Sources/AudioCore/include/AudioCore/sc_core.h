@@ -86,6 +86,38 @@ void sc_strip_set_gain(sc_strip *strip, float gain);
 /// audible cycle fades in from silence.
 void sc_strip_reset_gain(sc_strip *strip, float gain);
 
+// --- Equaliser and balance -------------------------------------------------
+
+/// Ten bands, an octave apart, from 31.25 Hz to 16 kHz.
+#define SC_EQ_BANDS 10
+
+/// The most a band, or the preamp, raises or lowers: 12 dB either way.
+#define SC_EQ_MAX_DB 12.0f
+
+/// The centre frequency of a band in Hz; 0 for a band that does not exist.
+float sc_eq_band_frequency(uint32_t band);
+
+/// Any non-realtime thread, one caller at a time. Sets every band's gain in
+/// dB, and a plain gain in dB before them. Values are held to
+/// ±SC_EQ_MAX_DB; one that is not a number means 0. With everything at 0
+/// the equaliser is out of the path altogether and the strip is bit-exact.
+/// A change comes in over 10 ms. While the equaliser is in the path the
+/// limiter guards the output at any gain, since a boosted band can pass
+/// full scale by itself. A band at or above 45% of the sample rate is left
+/// out.
+void sc_strip_set_eq(sc_strip *strip, const float gains_db[_Nonnull SC_EQ_BANDS], float preamp_db);
+
+/// Pure. How much the equaliser, set like this, raises or lowers a steady
+/// tone of this frequency: 1 means not at all. For drawing the curve.
+float sc_eq_response(const float gains_db[_Nonnull SC_EQ_BANDS], float preamp_db,
+                     double sample_rate, double frequency);
+
+/// Any thread. -1 is left only, 0 the middle, +1 right only: the other side
+/// is turned down in proportion, the side leaned to is left as it is. Acts
+/// on the first two channels of an output that has at least two. Takes
+/// effect with a 10 ms ramp. A value that is not a number means 0.
+void sc_strip_set_balance(sc_strip *strip, float balance);
+
 /// Any non-realtime thread; lock-free. Peaks reset on read.
 void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out);
 

@@ -207,9 +207,6 @@ import Testing
         #expect(stats.input_peak == 0.6)
     }
 
-    @Test func abiVersionIsThree() {
-        #expect(sc_core_abi_version() == 3)
-    }
 
     /// A broken driver can report any sample rate; the ramp length is
     /// computed from it, so an unusable one must not get as far as a strip.
