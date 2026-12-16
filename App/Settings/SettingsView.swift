@@ -158,7 +158,7 @@ private struct OutputsPage: View {
                 .settingsNote()
         }
         if !list.others.isEmpty {
-            Section("Other Outputs") {
+            Section {
                 ForEach(list.others) { item in
                     HStack(spacing: 8) {
                         symbol(item)
@@ -171,11 +171,16 @@ private struct OutputsPage: View {
                         VisibilityButton(name: item.name, uid: item.uid, hidden: model.hiddenDevices)
                     }
                 }
+            } header: {
+                Text("Other Outputs")
+            } footer: {
+                Text("The sample rate belongs to the device: every app that plays there gets it. 48 kHz suits most sound.")
+                    .settingsNote()
             }
         }
         CorrectionSection(model: model)
         Section {
-            ForEach(model.snapshot.devices.filter { $0.isAlive && $0.inputChannels > 0 }) { device in
+            ForEach(model.snapshot.devices.filter { $0.isAlive && $0.inputChannels > 0 }, id: \.inputRow) { device in
                 HStack(spacing: 8) {
                     Image(systemName: Symbols.input(device.transport)).frame(width: 24, height: 22)
                     Text(device.name)
@@ -231,6 +236,14 @@ private struct OutputsPage: View {
     }
 }
 
+/// A device stands in several sections of the page. Each needs a name of its
+/// own for its rows: with the same one twice, the form draws a row of one
+/// section in the next.
+extension DeviceInfo {
+    fileprivate var correctionRow: String { "correction:\(uid)" }
+    fileprivate var inputRow: String { "input:\(uid)" }
+}
+
 /// Headphones evened out by their model, one correction for each output.
 private struct CorrectionSection: View {
     let model: MixerModel
@@ -240,7 +253,7 @@ private struct CorrectionSection: View {
 
     var body: some View {
         Section {
-            ForEach(outputs) { device in
+            ForEach(outputs, id: \.correctionRow) { device in
                 let correction = model.snapshot.corrections[device.uid]
                 HStack(spacing: 8) {
                     OutputSymbol(kind: device.outputKind, isBluetooth: device.transport == .bluetooth)
@@ -277,7 +290,6 @@ private struct CorrectionSection: View {
         } footer: {
             Text("Evens out the sound of your model of headphones. Find the model on [autoeq.app](https://autoeq.app), download its ParametricEQ file and import it here.")
                 .settingsNote()
-                // Here and not on the section, which would lose its shape to it.
                 .alert("This file cannot be used", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                     Button("OK") {}
                 } message: {
