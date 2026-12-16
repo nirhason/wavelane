@@ -22,7 +22,9 @@ struct DeviceSpec
     std::string uid;
     std::string name;
     uint32_t channels = 2;
-    /// Whether apps other than Wavelane may play into it.
+    /// Whether apps other than Wavelane may play into it. A convenience, so
+    /// that no app ends up in a recording by mistake, and not a lock: any
+    /// program of this user can set the list, or say it is Wavelane.
     bool open = false;
 
     bool operator==(const DeviceSpec& other) const

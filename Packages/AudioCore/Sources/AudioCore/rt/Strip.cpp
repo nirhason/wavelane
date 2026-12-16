@@ -1,4 +1,5 @@
 #include "AudioCore/sc_core.h"
+#include "Matrix.h"
 
 #include <atomic>
 #include <cmath>
@@ -76,6 +77,9 @@ struct sc_strip {
     std::atomic<float> meter_limiter_low{1.0f};
     std::atomic<uint32_t> nan_guard_hits{0};
     std::atomic<uint32_t> gaps{0};           // IO → control; cycles that did not follow on
+    uint32_t first_stream = 0;               // set before IO starts
+    uint32_t stream_count = 1;               // set before IO starts
+    sc::Matrix *matrix = nullptr;            // set before IO starts; null for a plain strip
 };
 
 namespace {
@@ -406,7 +410,28 @@ sc_strip *sc_strip_create(double sample_rate) {
     return strip;
 }
 
-void sc_strip_destroy(sc_strip *strip) { delete strip; }
+void sc_strip_destroy(sc_strip *strip) {
+    delete strip->matrix;
+    delete strip;
+}
+
+void sc_strip_set_input_streams(sc_strip *strip, uint32_t first, uint32_t count) {
+    strip->first_stream = first;
+    strip->stream_count = count;
+}
+
+bool sc_strip_use_matrix(sc_strip *strip) {
+    if (strip->matrix == nullptr) {
+        strip->matrix = new (std::nothrow) sc::Matrix();
+    }
+    return strip->matrix != nullptr;
+}
+
+void sc_strip_set_matrix(sc_strip *strip, const uint64_t *inputs_of_channel, uint32_t count) {
+    if (strip->matrix != nullptr) {
+        strip->matrix->Connect(inputs_of_channel, count);
+    }
+}
 
 void sc_strip_set_gain(sc_strip *strip, float gain) {
     strip->target_gain.store(ClampGain(gain), std::memory_order_relaxed);
@@ -600,6 +625,38 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
     strip->callbacks.fetch_add(1, std::memory_order_relaxed);
 }
 
+namespace {
+
+// A cycle of a strip with a matrix: piece by piece through the matrix, and
+// each piece through the strip.
+void ProcessMatrix(sc_strip *strip, const AudioBufferList *input, float *out, uint32_t out_channels,
+                   uint32_t out_frames) SC_REALTIME {
+    sc::Matrix &matrix = *strip->matrix;
+    const uint32_t in_frames = matrix.Take(input, strip->first_stream, strip->stream_count);
+    matrix.Adopt(static_cast<uint32_t>(strip->sample_rate * kRampSeconds));
+    const uint32_t used = out_channels < SC_MATRIX_CHANNELS ? out_channels : SC_MATRIX_CHANNELS;
+    const uint32_t rendered = in_frames < out_frames ? in_frames : out_frames;
+    float peak = 0.0f;
+    uint32_t guard_hits = 0;
+    for (uint32_t done = 0; done < rendered;) {
+        const uint32_t left = rendered - done;
+        const uint32_t piece = left < sc::Matrix::kPiece ? left : sc::Matrix::kPiece;
+        const float *mixed = matrix.Render(done, piece, used, peak, guard_hits);
+        sc_strip_process(strip, mixed, used, out + done * out_channels, out_channels, piece);
+        done += piece;
+    }
+    if (rendered < out_frames) {
+        sc_strip_process(strip, nullptr, 0, out + rendered * out_channels, out_channels, out_frames - rendered);
+    }
+    RaisePeak(strip->input_peak, peak);
+    RaisePeak(strip->meter_input_peak, peak);
+    if (guard_hits > 0) {
+        strip->nan_guard_hits.fetch_add(guard_hits, std::memory_order_relaxed);
+    }
+}
+
+} // namespace
+
 OSStatus sc_strip_ioproc(AudioObjectID, const AudioTimeStamp *,
                          const AudioBufferList *input, const AudioTimeStamp *,
                          AudioBufferList *output, const AudioTimeStamp *output_time,
@@ -612,8 +669,8 @@ OSStatus sc_strip_ioproc(AudioObjectID, const AudioTimeStamp *,
     const float *in = nullptr;
     uint32_t in_channels = 0;
     uint32_t in_frames = 0;
-    if (input != nullptr && input->mNumberBuffers > 0) {
-        const AudioBuffer &buffer = input->mBuffers[0];
+    if (strip->matrix == nullptr && input != nullptr && input->mNumberBuffers > strip->first_stream) {
+        const AudioBuffer &buffer = input->mBuffers[strip->first_stream];
         if (buffer.mData != nullptr && buffer.mNumberChannels > 0) {
             in = static_cast<const float *>(buffer.mData);
             in_channels = buffer.mNumberChannels;
@@ -645,10 +702,14 @@ OSStatus sc_strip_ioproc(AudioObjectID, const AudioTimeStamp *,
             strip->next_sample_time = began + static_cast<double>(out_frames);
             strip->has_sample_time = true;
         }
-        const uint32_t rendered = in != nullptr && in_frames < out_frames ? in_frames : out_frames;
-        sc_strip_process(strip, in, in_channels, out, out_channels, rendered);
-        for (uint32_t i = rendered * out_channels; i < out_frames * out_channels; ++i) {
-            out[i] = 0.0f;
+        if (strip->matrix != nullptr) {
+            ProcessMatrix(strip, input, out, out_channels, out_frames);
+        } else {
+            const uint32_t rendered = in != nullptr && in_frames < out_frames ? in_frames : out_frames;
+            sc_strip_process(strip, in, in_channels, out, out_channels, rendered);
+            for (uint32_t i = rendered * out_channels; i < out_frames * out_channels; ++i) {
+                out[i] = 0.0f;
+            }
         }
     }
 

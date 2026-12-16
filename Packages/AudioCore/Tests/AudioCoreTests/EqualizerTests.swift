@@ -57,7 +57,7 @@ import Testing
     }
 
     @Test func abiVersionIsSix() {
-        #expect(sc_core_abi_version() == 6)
+        #expect(sc_core_abi_version() == 7)
     }
 
     @Test func theBandsAreTenOctavesFromThirtyOneHertz() {

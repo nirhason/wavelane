@@ -6,6 +6,7 @@
 #define SC_CORE_H
 
 #include <CoreAudio/AudioHardware.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -76,6 +77,26 @@ sc_strip *_Nullable sc_strip_create(double sample_rate);
 /// Not realtime. Call only after the IOProc using this strip has been stopped
 /// and destroyed.
 void sc_strip_destroy(sc_strip *strip);
+
+/// The most channels a matrix takes in, and gives out.
+#define SC_MATRIX_CHANNELS 64
+
+/// Not realtime, before IO starts. Which of the device's input streams are
+/// the strip's own: `count` of them from `first` on. A new strip reads the
+/// first one. Without a matrix only the first of them is read.
+void sc_strip_set_input_streams(sc_strip *strip, uint32_t first, uint32_t count);
+
+/// Not realtime, before IO starts. Puts a matrix of connections in front of
+/// the strip: what comes in on its streams, all their channels counted
+/// through, goes to the output channels it is connected to. Nothing is
+/// connected yet. False when there is no memory for it.
+bool sc_strip_use_matrix(sc_strip *strip);
+
+/// Any one control thread. For each output channel, which input channels go
+/// to it: bit n for channel n. Channels that meet are added. Rows beyond
+/// `count` are not connected. Before the first cycle it counts at once;
+/// after that a connection is made or broken over 10 ms.
+void sc_strip_set_matrix(sc_strip *strip, const uint64_t *inputs_of_channel, uint32_t count);
 
 /// Any thread. Takes effect on the next IO cycle, with a 10 ms ramp. The gain
 /// is held to 0...SC_STRIP_MAX_GAIN; a value that is not a number means 0.
@@ -188,8 +209,9 @@ void sc_strip_process(sc_strip *strip, const float *_Nullable in,
                       uint32_t frames) SC_REALTIME;
 
 /// Realtime-safe. An AudioDeviceIOProc: pass it to AudioDeviceCreateIOProcID
-/// with the sc_strip* as client data. Renders input buffer 0 into output
-/// buffer 0 (both interleaved Float32) and silences any other output buffer.
+/// with the sc_strip* as client data. Renders the strip's own input streams
+/// (the first one, unless told otherwise) into output buffer 0, all of them
+/// interleaved Float32, and silences any other output buffer.
 /// On a device with no output it only counts and meters the input.
 OSStatus sc_strip_ioproc(AudioObjectID device, const AudioTimeStamp *now,
                          const AudioBufferList *input,
