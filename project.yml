@@ -92,6 +92,53 @@ targets:
     dependencies:
       - sdk: CoreAudio.framework
       - sdk: CoreFoundation.framework
+  Driver:
+    # The audio driver: virtual devices, inside the audio service's helper.
+    type: bundle
+    platform: macOS
+    sources:
+      - path: Driver
+        excludes: ["Info.plist"]
+      - path: Vendor/libASPL/src
+        excludes: ["**/*.json"]
+        compilerFlags: ["-w"]
+    settings:
+      base:
+        PRODUCT_NAME: WavelaneAudio
+        PRODUCT_BUNDLE_IDENTIFIER: $(SC_BUNDLE_ID_PREFIX).driver
+        WRAPPER_EXTENSION: driver
+        INFOPLIST_FILE: Driver/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SYSTEM_HEADER_SEARCH_PATHS: $(SRCROOT)/Vendor/libASPL/include
+        CLANG_CXX_LANGUAGE_STANDARD: c++17
+        GCC_SYMBOLS_PRIVATE_EXTERN: YES
+        GCC_PREPROCESSOR_DEFINITIONS:
+          - $(inherited)
+          - WL_APP_BUNDLE_ID=\"$(SC_BUNDLE_ID_PREFIX).app\"
+          - WL_DEVICE_UID_PREFIX=\"$(SC_BUNDLE_ID_PREFIX).virtual.\"
+          - WL_MANUFACTURER=\"$(SC_PRODUCT_NAME)\"
+    dependencies:
+      - sdk: CoreAudio.framework
+      - sdk: CoreFoundation.framework
+  DriverTests:
+    # Loads the built driver and plays the part of the audio service.
+    # Nothing is installed and no sound is made.
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: DriverTests
+    dependencies:
+      - target: Driver
+        link: false
+        embed: false
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(SC_BUNDLE_ID_PREFIX).drivertests
+        CLANG_CXX_LANGUAGE_STANDARD: c++17
+        CLANG_ENABLE_OBJC_ARC: YES
   DesignGallery:
     # The design round's gallery: sample data only, no audio code and no
     # dependency on the engine. See docs/design.md, "Design".
@@ -113,6 +160,14 @@ targets:
         PRODUCT_NAME: WavelaneDesignGallery
         PRODUCT_BUNDLE_IDENTIFIER: $(SC_BUNDLE_ID_PREFIX).designgallery
 schemes:
+  Driver:
+    build:
+      targets:
+        Driver: all
+    test:
+      config: Debug
+      targets:
+        - DriverTests
   SpikeDriver:
     build:
       targets:
@@ -135,5 +190,6 @@ schemes:
       config: Debug
       targets:
         - AppTests
+        - DriverTests
     run:
       config: Debug
