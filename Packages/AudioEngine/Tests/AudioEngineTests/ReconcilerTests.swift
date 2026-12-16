@@ -147,7 +147,7 @@ import Testing
         let reconciler = makeReconciler()
         await reconciler.reconcile([deviceVolumeSpec()])
         await reconciler.quarantine(identity: deviceVolumeSpec().identity, reason: "test")
-        await reconciler.endQuarantines()
+        await reconciler.forgetFailures()
         await reconciler.reconcile([deviceVolumeSpec()])
         #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .running)
     }
@@ -266,14 +266,47 @@ import Testing
 
     /// After the audio service restarted, the object IDs a session holds are
     /// stale and may name someone else's objects: drop them, call nothing.
-    @Test func abandonAllDropsSessionsWithoutTouchingThem() async {
+    @Test func aRestartDropsTheOldSessionsWithoutTouchingThem() async {
         let reconciler = makeReconciler()
         await reconciler.reconcile([deviceVolumeSpec()])
-        await reconciler.abandonAll()
+        builder.simulateServiceRestart()
+        await reconciler.abandonStale()
         #expect(builder.sessions[0].abandonCount == 1)
         #expect(builder.sessions[0].stopCount == 0)
         #expect(await reconciler.running.isEmpty)
-        #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .inactive)
+    }
+
+    /// Let go of without being stopped, it would mute and play for good.
+    @Test func aSessionBuiltAfterTheRestartIsKept() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([deviceVolumeSpec("a")])
+        builder.simulateServiceRestart()
+        await reconciler.reconcile([deviceVolumeSpec("a"), deviceVolumeSpec("b")])
+        await reconciler.abandonStale()
+        #expect(builder.sessions.map(\.abandonCount) == [1, 0])
+        #expect(await reconciler.running.map(\.spec.deviceUID) == ["b"])
+    }
+
+    /// In the middle of a change nothing is stopped unless something else
+    /// has taken over: the output may be whole again in a moment.
+    @Test func aFirstTryStopsOnlyWhatHasBeenReplaced() async {
+        let reconciler = makeReconciler()
+        await reconciler.reconcile([deviceVolumeSpec(rate: 48_000)])
+        await reconciler.reconcile([], firstTry: true)
+        #expect(builder.sessions[0].stopCount == 0)
+        #expect(await reconciler.hasLeftovers)
+
+        builder.failWith(SessionError.unsupportedFormat("settling"))
+        await reconciler.reconcile([deviceVolumeSpec(rate: 44_100)], firstTry: true)
+        #expect(builder.sessions[0].stopCount == 0)
+
+        builder.failWith(nil)
+        await reconciler.reconcile([deviceVolumeSpec(rate: 44_100)], firstTry: true)
+        #expect(builder.sessions[0].stopCount == 1)
+        #expect(await !reconciler.hasLeftovers)
+
+        await reconciler.reconcile([])
+        #expect(builder.sessions[1].stopCount == 1)
     }
 
     // MARK: App strips

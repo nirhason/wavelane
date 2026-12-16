@@ -25,16 +25,21 @@ public enum SessionError: Error, Equatable, Sendable {
 /// system, see spike 17.)
 final class TapIO: @unchecked Sendable {
     private let lock = NSLock()
+    /// Noted before the first object is made.
+    private let epoch = ServiceEpoch.current
     private var strip: OpaquePointer?
     private let description: CATapDescription
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
+    /// Made afresh for every aggregate, so it can name no other.
+    private let aggregateUID: String
     private var ioProcID: AudioDeviceIOProcID?
     private var running = false
     private var gain: Float = 1
 
     init(tap: CATapDescription, name: String, outputDeviceUID: DeviceUID?, sampleRate: Double) throws {
         description = tap
+        aggregateUID = "\(name).\(UUID().uuidString)"
         if let outputDeviceUID {
             guard let device = AudioObject.device(forUID: outputDeviceUID) else {
                 throw SessionError.deviceNotFound(outputDeviceUID)
@@ -67,7 +72,7 @@ final class TapIO: @unchecked Sendable {
                 throw SessionError.unsupportedFormat("tap is not interleaved Float32")
             }
             let description = Self.aggregateDescription(
-                uid: "\(name).\(UUID().uuidString)", name: name, outputDeviceUID: outputDeviceUID, tapUUID: tap.uuid
+                uid: aggregateUID, name: name, outputDeviceUID: outputDeviceUID, tapUUID: tap.uuid
             )
             try Self.check(AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregateID), "create aggregate")
             // The audio callback reads the first input stream and takes it
@@ -141,13 +146,24 @@ final class TapIO: @unchecked Sendable {
         sc_strip_set_gain(strip, gain)
     }
 
+    /// The audio service has restarted since this was made, so none of its
+    /// IDs may be used any more.
+    var isStale: Bool { epoch != ServiceEpoch.current }
+
     /// After the audio service restarted, the IDs held here are stale and
     /// may name another app's objects: forget them without calling the HAL.
     /// The strip is deliberately not freed, in case an IO thread of the old
     /// connection is still unwinding; that is a few hundred bytes per restart.
+    ///
+    /// Unless it turns out to be alive: built in the instant between the
+    /// service coming back and the news of it, it looks stale and is not.
+    /// Forgotten, it would go on muting and playing for good.
     func abandon() {
         lock.lock()
         defer { lock.unlock() }
+        if aggregateID != kAudioObjectUnknown, AudioObject.device(forUID: aggregateUID) == aggregateID {
+            return tearDown()
+        }
         running = false
         ioProcID = nil
         aggregateID = AudioObjectID(kAudioObjectUnknown)
@@ -225,7 +241,7 @@ final class TapIO: @unchecked Sendable {
     func setProcesses(_ processes: [AudioObjectID]) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard tapID != kAudioObjectUnknown else { return false }
+        guard tapID != kAudioObjectUnknown, !isStale else { return false }
         description.processes = processes
         var address = AudioObject.address(kAudioTapPropertyDescription)
         var reference: CATapDescription = description
@@ -273,8 +289,14 @@ final class TapIO: @unchecked Sendable {
     /// not return while a cycle is still in the IOProc, but a cycle that did
     /// outlive it would otherwise write into freed memory.
     func stop() {
+        if isStale { return abandon() }
         lock.lock()
         defer { lock.unlock() }
+        tearDown()
+    }
+
+    /// Only with the lock held.
+    private func tearDown() {
         if aggregateID != kAudioObjectUnknown {
             if let ioProcID {
                 if running { AudioDeviceStop(aggregateID, ioProcID) }

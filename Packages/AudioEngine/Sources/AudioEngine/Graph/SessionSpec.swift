@@ -132,7 +132,10 @@ public protocol RunningSession: Sendable {
     func health() -> SessionHealth
     /// For the level meter. Kept apart from `health()`: each resets only its own peaks.
     func meter() -> MeterLevel
-    /// Fades out over 20 ms, then tears down.
+    /// Whether the audio service has restarted since the session was built:
+    /// it is dead, and what it holds may now name something else.
+    var isStale: Bool { get }
+    /// Fades out over 20 ms, then tears down. A stale one is abandoned.
     func stop() async
     /// Forgets every Core Audio object without calling the audio system.
     func abandon()

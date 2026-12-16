@@ -260,15 +260,18 @@ import Testing
         hal.send(.topologyChanged)
         #expect(await eventually { await engine.currentSnapshot().softwareVolumeStatus == .running })
         #expect(builder.makeCount == 2)
+        // Let the answers to that event come to an end.
+        try? await Task.sleep(for: .milliseconds(150))
 
         hal.simulateSlowSwitching(false)
         await engine.apply(.selectDevice("builtin", role: .output))
         hal.simulateSlowSwitching(true)
         await engine.apply(.selectDevice("dell", role: .output))
-        #expect(builder.sessions[2].stopCount == 0)
+        #expect(builder.makeCount == 3)
+        #expect(builder.sessions.last?.stopCount == 0)
         clock.advance(by: Engine.expectedPeriod)
         await engine.tick()
-        #expect(builder.sessions[2].stopCount == 1)
+        #expect(builder.sessions.last?.stopCount == 1)
     }
 
     /// "The system gave no answer" used to be taken for "nothing is there".
@@ -472,6 +475,68 @@ import Testing
         #expect(probe.recheckCount == 2)
     }
 
+    /// A doubt from before the sound, or from before sleep, counts no more.
+    @Test func capturedSoundSettlesADoubt() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        await otherAudioStarts(on: ["dell"], hal)
+        probe.result = .denied
+        await engine.tick()
+        for second in 1...6 {
+            clock.advance(by: .seconds(1))
+            builder.sessions.last?.report(callbacks: UInt64(second * 90), inputPeak: 0)
+            await engine.tick()
+        }
+        await engine.waitForProbe()
+        #expect(probe.recheckCount == 1)
+        builder.sessions.last?.report(callbacks: 900, inputPeak: 0.3)
+        await engine.tick()
+        clock.advance(by: Engine.doubtPeriod)
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(probe.recheckCount == 1)
+        #expect(await engine.currentSnapshot().capturePermission == .granted)
+    }
+
+    /// Two wrong answers in a row are not for good either.
+    @Test func aPermissionThatWasLostIsLookedForAgain() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        await otherAudioStarts(on: ["dell"], hal)
+        probe.result = .denied
+        await engine.tick()
+        for second in 1...10 {
+            clock.advance(by: .seconds(1))
+            builder.sessions.last?.report(callbacks: UInt64(second * 90), inputPeak: 0)
+            await engine.tick()
+            await engine.waitForProbe()
+        }
+        #expect(await engine.currentSnapshot().capturePermission == .denied)
+        probe.result = .granted
+        clock.advance(by: .seconds(60))
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(await engine.currentSnapshot().capturePermission == .granted)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    /// Nothing needed it just when the check was due.
+    @Test func aQuietCheckWaitsUntilSomethingNeedsThePermission() async {
+        probe.result = .denied
+        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
+        clock.advance(by: .seconds(60))
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(probe.count == 1)
+        probe.result = .granted
+        await engine.apply(.setOutputLevel(0.4))
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
     /// The user goes to System Settings, allows it, and opens the panel.
     @Test func openingThePanelNoticesThatThePermissionWasGranted() async {
         probe.result = .denied
@@ -560,12 +625,139 @@ import Testing
         let hal = FakeHAL(defaultOutput: "dell")
         let engine = await makeEngine(hal)
         await engine.apply(.setOutputLevel(0.4))
+        builder.simulateServiceRestart()
         hal.send(.serviceRestarted)
         #expect(await eventually { builder.makeCount == 2 })
         // The IDs the old session held are stale: nothing is called on them.
         #expect(builder.sessions[0].abandonCount == 1)
         #expect(builder.sessions[0].stopCount == 0)
         #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    /// The service restarted during sleep, and the news of it comes after
+    /// the news of waking up.
+    @Test func aRestartHeardOfAfterWakingLeavesTheNewSessionAlone() async throws {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        await engine.apply(.systemWillSleep)
+        builder.simulateServiceRestart()
+        await engine.apply(.systemDidWake)
+        hal.send(.serviceRestarted)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(builder.makeCount == 2)
+        #expect(builder.sessions.map(\.stopCount) == [0, 0])
+        #expect(builder.sessions.map(\.abandonCount) == [1, 0])
+        await engine.apply(.setOutputLevel(1))
+        #expect(builder.sessions[1].stopCount == 1)
+    }
+
+    /// For a moment the output says it has no channels. Everything would
+    /// play at full level until the next look.
+    @Test func anOutputThatIsNotWholeForAMomentKeepsItsSession() async throws {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        let half = DeviceInfo(
+            uid: "dell", name: "DELL", transport: .displayPort, outputChannels: 0, inputChannels: 0,
+            sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true
+        )
+        let before = hal.snapshotCount
+        hal.simulateDevices([FakeHAL.builtIn, half, FakeHAL.mic])
+        hal.send(.topologyChanged)
+        #expect(await eventually { hal.snapshotCount > before })
+        hal.simulateDevices([FakeHAL.builtIn, FakeHAL.dell, FakeHAL.mic])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(builder.makeCount == 1)
+        #expect(builder.sessions[0].stopCount == 0)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    /// A build that fails changes the list of devices twice. The engine must
+    /// not go on answering its own attempts.
+    @Test func eventsWithoutEndDoNotMeanAttemptsWithoutEnd() async throws {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        builder.failWith(SessionError.unsupportedFormat("never"))
+        await engine.apply(.setOutputLevel(0.4))
+        for _ in 1...100 {
+            hal.send(.topologyChanged)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(builder.makeCount < 10)
+        withExtendedLifetime(engine) {}
+    }
+
+    /// The output was given up on while the audio service was down. When it
+    /// is back the devices are the same as ever, and that must be enough.
+    @Test func aQuarantineEndsWhenTheSystemCanBeReadAgain() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        hal.simulateFailingLooks(true)
+        builder.failWith(SessionError.unsupportedFormat("down"))
+        builder.simulateServiceRestart()
+        hal.send(.serviceRestarted)
+        #expect(await eventually { builder.sessions[0].abandonCount == 1 })
+        for _ in 1...12 {
+            clock.advance(by: .milliseconds(500))
+            await engine.tick()
+        }
+        hal.simulateFailingLooks(false)
+        await engine.tick()
+        // The output itself takes a little longer to come back.
+        for _ in 1...4 {
+            clock.advance(by: .milliseconds(500))
+            await engine.tick()
+        }
+        builder.failWith(nil)
+        clock.advance(by: .seconds(3))
+        await engine.tick()
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    /// The watchdog's rounds go on in the middle of a change of devices.
+    /// They must not decide what the engine itself has put off.
+    @Test func aRoundOfTheWatchdogDuringAChangeStopsNothing() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = Engine(
+            hal: hal, sessions: builder, store: ConfigStore(directory: directory),
+            now: { [clock] in clock.now }, debounce: .milliseconds(300),
+            watchdogInterval: nil, permissionProbe: { [probe] in await probe.run($0) }
+        )
+        await engine.start()
+        await engine.apply(.requestCapturePermission)
+        await engine.waitForProbe()
+        await engine.apply(.setOutputLevel(0.4))
+        builder.failWith(SessionError.unsupportedFormat("settling"))
+        hal.simulateDevices([FakeHAL.builtIn, Self.dellAt44, FakeHAL.mic])
+        hal.send(.topologyChanged)
+        #expect(await eventually { builder.makeCount == 2 })
+        await engine.tick()
+        await engine.apply(.setOutputLevel(0.3))
+        #expect(builder.sessions[0].stopCount == 0)
+        builder.failWith(nil)
+        #expect(await eventually { builder.sessions[0].stopCount == 1 })
+        #expect(builder.sessions.last?.spec.sampleRate == 44_100)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    static let dellAt44 = DeviceInfo(
+        uid: "dell", name: "DELL", transport: .displayPort, outputChannels: 2, inputChannels: 0,
+        sampleRate: 44_100, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true
+    )
+
+    @Test func anOutputThatWakesAtAnotherRateKeepsItsSessionUntilTheNewOneRuns() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        await engine.apply(.systemWillSleep)
+        hal.simulateDevices([FakeHAL.builtIn, Self.dellAt44, FakeHAL.mic])
+        builder.failWith(SessionError.unsupportedFormat("still waking"))
+        await engine.apply(.systemDidWake)
+        #expect(builder.sessions[0].stopCount == 0)
+        builder.failWith(nil)
+        #expect(await eventually { builder.sessions.count == 2 && builder.sessions[0].stopCount == 1 })
     }
 
     /// Stopped before the Mac is silent, a session lets whatever is playing
@@ -598,7 +790,8 @@ import Testing
         await engine.apply(.systemWillSleep)
         hal.simulateDefaultOutput("builtin")
         await engine.apply(.systemDidWake)
-        #expect(builder.sessions.map(\.stopCount) == [1])
+        #expect(await eventually { builder.sessions[0].stopCount == 1 })
+        #expect(builder.makeCount == 1)
     }
 
     @Test func eventsWhileAsleepDoNotRebuild() async throws {

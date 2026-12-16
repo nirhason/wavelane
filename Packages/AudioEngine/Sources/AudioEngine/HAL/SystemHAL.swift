@@ -288,8 +288,10 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
                     self?.continuation?.yield(.topologyChanged)
                 }
             }
-            listen(system, AudioObject.address(kAudioHardwarePropertyServiceRestarted), into: &systemListeners) {
-                [weak self] in
+            listen(
+                system, AudioObject.address(kAudioHardwarePropertyServiceRestarted), into: &systemListeners,
+                atOnce: { ServiceEpoch.advance() }
+            ) { [weak self] in
                 Self.letTheMacSleep()
                 self?.registerDeviceListeners()
                 // Every process has a new object now, and a new object may
@@ -395,10 +397,12 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
 
     private func listen(
         _ object: AudioObjectID, _ address: AudioObjectPropertyAddress, into list: inout [Listener],
-        _ handler: @escaping () -> Void
+        atOnce: @escaping @Sendable () -> Void = {}, _ handler: @escaping () -> Void
     ) {
         guard AudioObject.has(object, address) else { return }
-        let listener = Listener(object: object, address: address, queue: listenerQueue, handler: handler)
+        let listener = Listener(
+            object: object, address: address, queue: listenerQueue, atOnce: atOnce, handler: handler
+        )
         if listener.add() { list.append(listener) }
     }
 }
@@ -413,6 +417,8 @@ private final class Listener: @unchecked Sendable {
     private let object: AudioObjectID
     private let address: AudioObjectPropertyAddress
     private let queue: DispatchQueue
+    /// Runs on the system's own thread, ahead of everything that is queued.
+    private let atOnce: @Sendable () -> Void
     private let handler: () -> Void
     private let lock = NSLock()
 
@@ -426,7 +432,11 @@ private final class Listener: @unchecked Sendable {
     }
     private var state = State.new
 
-    init(object: AudioObjectID, address: AudioObjectPropertyAddress, queue: DispatchQueue, handler: @escaping () -> Void) {
+    init(
+        object: AudioObjectID, address: AudioObjectPropertyAddress, queue: DispatchQueue,
+        atOnce: @escaping @Sendable () -> Void, handler: @escaping () -> Void
+    ) {
+        self.atOnce = atOnce
         self.object = object
         self.address = address
         self.queue = queue
@@ -444,6 +454,7 @@ private final class Listener: @unchecked Sendable {
         // than ten seconds after the system confirmed the removal. The local
         // below is a second, strong reference for the rest of this call.
         let listener = Unmanaged<Listener>.fromOpaque(context).takeUnretainedValue()
+        if listener.isRegistered { listener.atOnce() }
         listener.queue.async { if listener.isRegistered { listener.handler() } }
         return noErr
     }

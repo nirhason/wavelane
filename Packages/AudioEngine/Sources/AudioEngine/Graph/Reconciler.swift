@@ -62,12 +62,6 @@ actor Reconciler {
     /// `reconcile` to try it again.
     var quarantineIsOver: Bool { quarantined.keys.contains(where: attemptIsDue) }
 
-    /// The devices changed, so whatever kept a session from running may be
-    /// gone: the next `reconcile` tries every one of them.
-    func endQuarantines() {
-        nextQuarantine.removeAll()
-        for identity in quarantined.keys { quarantined[identity]?.retryAt = now() }
-    }
 
     /// Order matters wherever sound passes from one session to another: an
     /// app between its own strip and the output's session (which mutes and
@@ -84,7 +78,9 @@ actor Reconciler {
     ///    them. Before a strip goes, its output takes the app back.
     ///
     /// `firstTry`: the devices may still be settling and the caller comes
-    /// back in a moment. A build that fails is then no mark against it.
+    /// back in a moment. A build that fails is then no mark against it, and
+    /// a session that is no longer wanted goes only if another one has taken
+    /// its place: the device may be whole again by then.
     @discardableResult
     func reconcile(_ desired: [SessionSpec], firstTry: Bool = false) async -> [BuildFailure] {
         wanted = Dictionary(desired.map { ($0.identity, $0) }, uniquingKeysWith: { _, latest in latest })
@@ -109,10 +105,20 @@ actor Reconciler {
         }
         syncLive()
         for identity in order where wanted[identity] == nil {
+            if firstTry, !isReplaced(identity) { continue }
             await stopSession(identity)
         }
         return result
     }
+
+    /// Whether a wanted session about the same thing is running.
+    private func isReplaced(_ identity: String) -> Bool {
+        guard let subject = live[identity]?.spec.subject else { return false }
+        return live.contains { $0.key != identity && wanted[$0.key] != nil && $0.value.spec.subject == subject }
+    }
+
+    /// Whether a session runs that the latest `reconcile` did not ask for.
+    var hasLeftovers: Bool { order.contains { wanted[$0] == nil } }
 
     /// Builds the session again from its latest spec, then stops the old
     /// one, which keeps doing whatever it still can until then. Tries even a
@@ -154,8 +160,9 @@ actor Reconciler {
         nextAttempt[identity] = nil
     }
 
-    /// A clean slate for every session that is not running: after sleep,
-    /// what failed before it says nothing.
+    /// A clean slate for every session that is not running: after sleep, or
+    /// a change of devices, what failed before says nothing, and each gets
+    /// all its attempts again.
     func forgetFailures() {
         failures.removeAll()
         quarantined.removeAll()
@@ -163,16 +170,17 @@ actor Reconciler {
         nextAttempt.removeAll()
     }
 
-    /// After the audio service restarted: every object ID the sessions hold
-    /// is stale and may now name something else, so nothing is called on them.
-    func abandonAll() {
-        let sessions = running
-        live.removeAll()
-        order.removeAll()
-        wanted.removeAll()
+    /// After the audio service restarted: every object ID a session from
+    /// before holds is stale and may now name something else, so nothing is
+    /// called on it. A session built since then is sound, and stays: let go
+    /// of without being stopped, it would go on muting and playing for as
+    /// long as the app runs, with nobody to turn it up or down.
+    func abandonStale() {
+        let stale = order.filter { live[$0]?.isStale == true }
         forgetFailures()
-        Log.sessions.notice("abandoned \(sessions.count) session(s) after an audio service restart")
-        for session in sessions { session.abandon() }
+        Log.sessions.notice("abandoned \(stale.count) session(s) after an audio service restart")
+        for identity in stale { live.removeValue(forKey: identity)?.abandon() }
+        order.removeAll(where: stale.contains)
     }
 
     private func attemptIsDue(_ identity: String) -> Bool {

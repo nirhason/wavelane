@@ -38,14 +38,22 @@ import Testing
         await engine.apply(.selectDevice("builtin", role: .output))
         await engine.apply(.setOutputPriority(["dell", "builtin"]))
         let calls = hal.defaultDeviceCalls.count
-        let before = hal.snapshotCount
-        hal.simulateDevices([FakeHAL.builtIn])
-        hal.send(.topologyChanged)
-        #expect(await eventually { hal.snapshotCount > before })
-        hal.simulateDevices([FakeHAL.builtIn, FakeHAL.dell])
-        hal.send(.topologyChanged)
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(hal.defaultDeviceCalls.count == calls)
+        // Once as the first thing that happens, once in the middle of others.
+        for leading in [[], [HALEvent.processesChanged]] {
+            for event in leading {
+                let before = hal.snapshotCount
+                hal.send(event)
+                #expect(await eventually { hal.snapshotCount > before })
+            }
+            let before = hal.snapshotCount
+            hal.simulateDevices([FakeHAL.builtIn])
+            hal.send(.topologyChanged)
+            #expect(await eventually { hal.snapshotCount > before })
+            hal.simulateDevices([FakeHAL.builtIn, FakeHAL.dell])
+            hal.send(.topologyChanged)
+            try await Task.sleep(for: .milliseconds(600))
+            #expect(hal.defaultDeviceCalls.count == calls)
+        }
     }
 
     @Test func theOrderIsKeptAndShown() async {

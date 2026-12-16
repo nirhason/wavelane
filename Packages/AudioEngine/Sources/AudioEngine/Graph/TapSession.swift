@@ -91,6 +91,8 @@ public final class TapSession: RunningSession, @unchecked Sendable {
         io.stop()
     }
 
+    public var isStale: Bool { io.isStale }
+
     public func abandon() {
         io.abandon()
     }
