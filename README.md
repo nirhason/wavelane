@@ -18,10 +18,18 @@ Free and open source, for Apple Silicon Macs on macOS 26 and later.
 
 - Volume, mute and boost for each app.
 - Send an app's sound to a different output.
+- Play on several outputs at the same time, everything or a single app, each
+  output with its own volume.
 - Equaliser and balance, per app and per output.
+- Headphone correction: import the ParametricEQ file that
+  [AutoEq](https://autoeq.app) has for your model.
 - Software volume for outputs with no volume control of their own, such as
   monitors over HDMI or DisplayPort, with the keyboard's volume keys.
 - Choose the output, input and sound-effects device from the menu bar.
+- Choose a device's sample rate, and hide devices you never use.
+- Scroll over any volume slider to change it.
+- Keyboard shortcuts of your choice for the volume of an output, for the app
+  that is playing, and for opening the panel.
 - Profiles and preferred outputs.
 
 **Routing**
@@ -74,6 +82,8 @@ xcodebuild test -project Wavelane.xcodeproj -scheme App -derivedDataPath build
 
 - If the app quits or crashes, a software-volume output returns to full level at
   once. Keep the monitor's own volume at a comfortable maximum.
+- Outputs that play together are not kept in step to the millisecond. A wireless
+  speaker is heard a moment after a wired one.
 - An output that also has inputs, such as a headset or USB interface, gets no
   software volume yet if it has no volume control of its own.
 - When software volume starts, macOS may switch AirPods you are wearing to this

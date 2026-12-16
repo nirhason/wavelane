@@ -33,8 +33,9 @@ free tool combines both jobs with a current design.
 ## Non-goals for v1
 
 AUv2 hosting, a true master-bus limiter, Intel, App Sandbox / Mac App Store,
-Bluetooth "output only" mode, DDC monitor volume, output groups and
-multi-AirPlay.
+Bluetooth "output only" mode, DDC monitor volume and multi-AirPlay.
+(Output groups were on this list until 2026-12-16, when the owner asked for
+playing on several outputs at once; see "Several outputs".)
 
 ## Anti-goals
 
@@ -124,6 +125,41 @@ runs both. The rules follow the output's software volume:
   output is in use by the time it arrives. The same holds for the
   output's level and mute.
 - Profiles do not hold it: a profile is what the apps sound like.
+
+**Headphone correction** (2026-12-16) is a third stage in the strip, after
+the output's equaliser: up to twenty peak and shelf filters and a preamp,
+set with `sc_strip_set_correction`. It belongs to the output and follows
+the rules of its tone, except that it can be set for an output that is not
+in use. It is read from the text form of Equalizer APO that AutoEq calls
+ParametricEQ (`CorrectionFile`); a file with anything in it that we cannot
+do is refused whole. The app holds no list of models and fetches nothing.
+
+**Several outputs** (2026-12-16). The output in use stays what it is; others
+*play along*. Each has sessions of its own, clocked by itself, rather than
+one aggregate of many devices, so that one that goes away or stalls takes
+nothing with it. Their taps never mute (spike 7: a tap that mutes and one
+that does not both hear the same process):
+
+- `mirror`: what plays to the output in use, except apps that have a strip
+  or are left alone. One for each output that plays along.
+- `appCopy`: one app's sound as it is after its settings. For an app with a
+  strip on the output in use, on every output that plays along, since the
+  mirror would repeat it as it was before its strip; and for an app the user
+  put on more outputs by itself, whose own playing is then not touched.
+- An app sent to another output is heard there alone.
+- Every output keeps its own volume, tone and correction. Muting the output
+  in use does not mute the others.
+- A copy is built before the strip and the mirror lets go after both, so an
+  app that gets a strip is not missed on any output.
+- The outputs are not in phase, and a wireless one is late. Delaying the
+  others to match is not done.
+- **Not yet heard.** Open: whether an unmuted tap on a *device* hears what
+  the output's own muting tap takes (spike 7 was about processes), and
+  whether a tap of one device is resampled well on another at another rate.
+
+**Sample rate** (2026-12-16): set on the device itself, so it holds for every
+app. A session is one output at one rate, so a change replaces it. The rate
+of every device is listened to, not only of the defaults.
 
 An untouched app is never tapped. A meter-only session (`CATapUnmuted`,
 input only) runs only while the panel is open. One exception, of three
@@ -228,7 +264,7 @@ reason are recorded here.
 | Design | Decided by the owner on 2026-12-10: before M2, the whole panel is designed once with sample data (per-app rows, meters, boost, later EQ and routing), plus the app icon and the menu-bar symbol. Several distinct directions; the owner picks one. **Chosen 2026-12-11: direction 1, "Clear"**, with its HUD, app icon and menu-bar symbol; see "Visual design". The owner's order of preference was Clear, Console, the Lanes-on-one-sheet mix, Dials. | The owner has chosen a direction (done) |
 | M2 | Per-app strips: volume, mute, meters, boost, grouping, exclusions | Limiter and grouping tests, 8 apps at once |
 | M3 | Redirect, device priorities, per-device settings, profiles, login item, Safe Mode | Planner tests, 12 h soak |
-| M4 | 10-band EQ, balance, smart boost, system EQ, headphone correction import | Biquad response and null tests |
+| M4 | 10-band EQ, balance, smart boost, system EQ, headphone correction import, sample rates, several outputs at once | Biquad response and null tests |
 | M5 | Driver, pkg installer, first stereo virtual device, routing window with the list editor | Bit-exact pass-thru, survives reboot, usable as a mic |
 | M6 | Matrix and cable editors, 2–64 channels, physical inputs, monitors | Matrix tests, 2 h drift soak |
 | M7 | AUv3 hosting, Shortcuts, hotkeys, updater, notarised 1.0 | Clean-machine install and uninstall |
