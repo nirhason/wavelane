@@ -33,10 +33,12 @@ public:
             if (channels == 0) {
                 continue;
             }
-            // A stream that is missing keeps its channels' places.
-            const auto *samples = static_cast<const float *>(buffer.mData);
+            // A stream that is missing or empty keeps its channels' places,
+            // and holds nobody else up. No stream that is read is shorter
+            // than the frames returned.
+            const uint32_t here = buffer.mDataByteSize / (static_cast<uint32_t>(sizeof(float)) * channels);
+            const auto *samples = here > 0 ? static_cast<const float *>(buffer.mData) : nullptr;
             if (samples != nullptr) {
-                const uint32_t here = buffer.mDataByteSize / (static_cast<uint32_t>(sizeof(float)) * channels);
                 frames = frames == 0 || here < frames ? here : frames;
             }
             for (uint32_t channel = 0; channel < channels && inputs_ < kChannels; ++channel) {

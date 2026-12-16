@@ -144,6 +144,28 @@ import Testing
         #expect(gone.cycle([nil], out: 2, frames: 2) == [0, 0, 0, 0])
     }
 
+    /// An empty stream ahead of a full one must not be read as if it were
+    /// as long as the full one.
+    @Test func anEmptyStreamIsSilentAndAShortOneEndsTheCycle() {
+        let rig = Rig(streams: 2)
+        rig.connect([[0], [1]])
+        #expect(rig.cycle([([], 1), ([0.5, 0.5], 1)], out: 2, frames: 2) == [0, 0.5, 0, 0.5])
+        #expect(rig.cycle([([0.25, 0.25], 1), ([0.5], 1)], out: 2, frames: 2) == [0.25, 0.5, 0, 0])
+    }
+
+    /// Two sources that meet may pass full scale together.
+    @Test func whatMeetsNeverPassesFullScale() {
+        let rig = Rig()
+        rig.connect([[0, 1]])
+        let loud = [Float](repeating: 0.9, count: 2048)
+        let out = rig.cycle([(loud, 2)], out: 1, frames: 1024)
+        #expect(out.allSatisfy { $0 <= 0.981 && $0 > 0.9 })
+        // One of them alone, however loud, is left as it is.
+        let alone = Rig()
+        alone.connect([[0], [1]])
+        #expect(alone.cycle([([1, -1], 2)], out: 2, frames: 1) == [1, -1])
+    }
+
     /// Made and broken while the sound plays, a connection fades.
     @Test func aConnectionTakesTenMilliseconds() {
         let rig = Rig()

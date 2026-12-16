@@ -572,7 +572,10 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
         // this whole block is skipped and the strip is the plain gain it
         // always was. A boosted band can pass full scale at any volume, so
         // with the equaliser in the path the limiter always looks.
-        const bool guarding = gain > 1.0f || equalized;
+        // Channels that meet in a matrix can pass it as well; what is below
+        // full scale anyway is left exactly as it is.
+        const bool guarding = gain > 1.0f || equalized
+            || (strip->matrix != nullptr && frame_peak * gain > 1.0f);
         if (guarding || strip->limiter_gain < 1.0f) {
             const float loudest = guarding ? frame_peak * gain : 0.0f;
             const float needed = loudest > SC_LIMITER_CEILING ? SC_LIMITER_CEILING / loudest : 1.0f;
