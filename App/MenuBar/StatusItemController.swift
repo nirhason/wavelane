@@ -24,6 +24,9 @@ final class StatusItemController {
     /// The gear menu's "Permissions…" was chosen.
     var onShowPermissions: () -> Void = {}
 
+    /// Set before the panel is first opened; nil leaves the switch out.
+    var loginItem: LoginItem?
+
     init(model: MixerModel) {
         self.model = model
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -63,6 +66,8 @@ final class StatusItemController {
         // The panel must stay on the screen the icon is on, however many apps play.
         let screen = statusItem.button?.window?.screen ?? NSScreen.main
         layout.maxListHeight = PanelMetrics.maxListHeight(visibleScreenHeight: screen?.visibleFrame.height ?? 800)
+        // It may have been changed in System Settings since.
+        loginItem?.refresh()
         let panel = self.panel ?? makePanel()
         self.panel = panel
         place(panel, size: panel.fittingContentSize)
@@ -92,7 +97,8 @@ final class StatusItemController {
             onShowPermissions: { [weak self] in
                 self?.closePanel()
                 self?.onShowPermissions()
-            }
+            },
+            loginItem: loginItem
         ))
     }
 

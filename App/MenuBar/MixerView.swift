@@ -9,6 +9,8 @@ struct MixerView: View {
     @State var showHidden = false
     var onHeightChange: (CGFloat) -> Void = { _ in }
     var onShowPermissions: () -> Void = {}
+    /// Nil where the app cannot be a login item (sample data, pictures).
+    var loginItem: LoginItem?
 
     private var snapshot: EngineSnapshot { model.snapshot }
     private var meters: MeterModel { model.meters }
@@ -190,6 +192,12 @@ struct MixerView: View {
                     Divider()
                 }
                 Button("Permissions…", action: onShowPermissions)
+                if let loginItem {
+                    Toggle("Open at Login", isOn: Binding(
+                        get: { loginItem.isOn },
+                        set: { loginItem.set($0) }
+                    ))
+                }
                 Divider()
                 Button("Quit \(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Wavelane")") {
                     NSApplication.shared.terminate(nil)

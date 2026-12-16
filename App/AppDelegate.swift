@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let engine = Engine.live(safeMode: safeMode)
         let model = MixerModel(engine: engine)
         let controller = StatusItemController(model: model)
+        controller.loginItem = LoginItem(service: SystemLoginItemService())
         self.engine = engine
         self.model = model
         statusItemController = controller
