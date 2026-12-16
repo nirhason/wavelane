@@ -190,7 +190,7 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
 
     private static func resolve(_ uid: DeviceUID) throws -> AudioObjectID {
         guard let id = AudioObject.device(forUID: uid) else {
-            throw HALError(operation: "unknown device \(uid)", status: Int32(kAudioHardwareBadDeviceError))
+            throw HALError(operation: "unknown device \(Log.tag(uid))", status: Int32(kAudioHardwareBadDeviceError))
         }
         return id
     }
@@ -209,7 +209,7 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         let id = try Self.resolve(deviceUID)
         let halScope = Self.scope(scope)
         guard let elements = Self.volumeElements(id, scope: halScope) else {
-            throw HALError(operation: "\(deviceUID) has no hardware volume", status: Int32(kAudioHardwareUnknownPropertyError))
+            throw HALError(operation: "\(Log.tag(deviceUID)) has no hardware volume", status: Int32(kAudioHardwareUnknownPropertyError))
         }
         let clamped = Float32(min(1, max(0, level)))
         for element in elements {

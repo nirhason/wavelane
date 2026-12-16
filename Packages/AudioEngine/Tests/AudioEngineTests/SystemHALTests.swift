@@ -101,6 +101,15 @@ import Testing
             try SystemHAL().setHardwareLevel(0.5, deviceUID: "no-such-uid", scope: .output)
         }
     }
+
+    /// What goes wrong is written to the log, and an identifier can be a
+    /// hardware address.
+    @Test func anErrorNeverNamesTheDevice() {
+        let error = #expect(throws: HALError.self) {
+            try SystemHAL().setDefaultDevice("no-such-uid", role: .output)
+        }
+        #expect(error.map { !"\($0)".contains("no-such-uid") } == true)
+    }
 }
 
 private final class EventCount: @unchecked Sendable {
