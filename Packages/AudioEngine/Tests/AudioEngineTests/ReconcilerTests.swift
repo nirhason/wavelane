@@ -147,7 +147,7 @@ import Testing
         let reconciler = makeReconciler()
         await reconciler.reconcile([deviceVolumeSpec()])
         await reconciler.quarantine(identity: deviceVolumeSpec().identity, reason: "test")
-        await reconciler.endQuarantines()
+        await reconciler.forgetFailures()
         await reconciler.reconcile([deviceVolumeSpec()])
         #expect(await reconciler.status(of: deviceVolumeSpec().identity) == .running)
     }

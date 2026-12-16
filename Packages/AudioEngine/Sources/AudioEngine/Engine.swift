@@ -362,8 +362,10 @@ public actor Engine {
             let idle = await self.reconciler.running.isEmpty || self.playback.facts.playing.isEmpty
             if self.needsLook || self.ticksSinceLook >= (idle ? Self.ticksPerIdleRefresh : Self.ticksPerRefresh) {
                 self.refreshHAL()
-                await self.replan()
-                changed = true
+                if !self.needsLook {
+                    await self.replan()
+                    changed = true
+                }
             }
             if let expected = self.expected, self.now() >= expected.until {
                 self.expected = nil
@@ -398,7 +400,8 @@ public actor Engine {
             for spec in self.plan where await self.reconciler.status(of: spec.identity) == .recovering {
                 retry = true
             }
-            if retry {
+            // Not while the system cannot be read: the next good look does it.
+            if retry, !self.needsLook {
                 await self.replan()
                 changed = true
             }
@@ -624,7 +627,10 @@ public actor Engine {
             await reconciler.forgetFailures()
             let carried = await reconciler.running.map(\.spec.identity)
             refreshHAL()
-            await replan()
+            // The devices are waking up as well: decide nothing for good
+            // yet, and answer again in a moment.
+            await replan(firstTry: true)
+            enqueue(.topologyChanged)
             // Sleep may have left a session deaf. Each is replaced, the new
             // one first; where none can be built yet the old one stays, and
             // the watchdog sees to it if it is of no use any more.
@@ -797,9 +803,15 @@ public actor Engine {
     /// Asks a second time after a "refused", when the moment has come.
     private func lookAgainAtThePermission() {
         if let doubt, permission == .granted, now() >= doubt.checkAt { startProbe(.recheck) }
-        if let secondLookAt, now() >= secondLookAt {
+        guard permission == .denied else {
+            secondLookAt = nil
+            quietLooks = []
+            return
+        }
+        // With nothing to capture now it waits, and is not forgotten.
+        if let secondLookAt, now() >= secondLookAt, needsPermission, probeTask == nil {
             self.secondLookAt = nil
-            if permission == .denied, needsPermission { startProbe(.afterRefusal) }
+            startProbe(.afterRefusal)
         }
     }
 
@@ -899,7 +911,7 @@ public actor Engine {
         // back, when outputs vanish and return with nobody plugging anything
         // in; nor in Safe Mode, which changes nothing.
         let isQuiet = priorityQuietUntil.map { now() < $0 } ?? false
-        if let settled, isSettled, !asleep, !safeMode, !isQuiet, let preferred = DevicePriorityPolicy.choice(
+        if let settled, isSettled, !lookAgain, !asleep, !safeMode, !isQuiet, let preferred = DevicePriorityPolicy.choice(
             priority: config.outputPriority,
             outputsBefore: settled.outputs, outputsNow: Self.outputs(of: fresh),
             defaultBefore: settled.defaultOutput, defaultNow: fresh.defaultOutput
@@ -908,7 +920,7 @@ public actor Engine {
             try? hal.setDefaultDevice(preferred, role: .output)
             fresh = (try? hal.snapshot()) ?? fresh
         }
-        if isSettled { settled = (Self.outputs(of: fresh), fresh.defaultOutput) }
+        if isSettled, !lookAgain { settled = (Self.outputs(of: fresh), fresh.defaultOutput) }
         halState = fresh
         // Building a session of our own changes the list of devices too, so
         // most looks after such an event find nothing new.
@@ -943,10 +955,13 @@ public actor Engine {
     }
 
     /// True when a session that is wanted could not be started. `firstTry`:
-    /// see `Reconciler.reconcile`.
+    /// see `Reconciler.reconcile`. Whoever asks, it is one as long as the
+    /// devices are in the middle of a change, or could not be looked at: the
+    /// answer that follows is the one that counts.
     @discardableResult
-    private func replan(firstTry: Bool = false) async -> Bool {
+    private func replan(firstTry asked: Bool = false) async -> Bool {
         guard !asleep else { return false }
+        let firstTry = asked || lookAgain || needsLook
         // Safe Mode: whatever the settings say, no sound is touched.
         guard !safeMode else {
             needsPermission = false
@@ -995,7 +1010,7 @@ public actor Engine {
         }
         if devicesChanged {
             devicesChanged = false
-            await reconciler.endQuarantines()
+            await reconciler.forgetFailures()
         }
         needsPermission = !wanted.isEmpty && permission != .granted
         // The answer has to be known before a session that mutes other apps

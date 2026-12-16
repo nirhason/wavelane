@@ -62,12 +62,6 @@ actor Reconciler {
     /// `reconcile` to try it again.
     var quarantineIsOver: Bool { quarantined.keys.contains(where: attemptIsDue) }
 
-    /// The devices changed, so whatever kept a session from running may be
-    /// gone: the next `reconcile` tries every one of them.
-    func endQuarantines() {
-        nextQuarantine.removeAll()
-        for identity in quarantined.keys { quarantined[identity]?.retryAt = now() }
-    }
 
     /// Order matters wherever sound passes from one session to another: an
     /// app between its own strip and the output's session (which mutes and
@@ -166,8 +160,9 @@ actor Reconciler {
         nextAttempt[identity] = nil
     }
 
-    /// A clean slate for every session that is not running: after sleep,
-    /// what failed before it says nothing.
+    /// A clean slate for every session that is not running: after sleep, or
+    /// a change of devices, what failed before says nothing, and each gets
+    /// all its attempts again.
     func forgetFailures() {
         failures.removeAll()
         quarantined.removeAll()

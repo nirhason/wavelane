@@ -31,12 +31,15 @@ final class TapIO: @unchecked Sendable {
     private let description: CATapDescription
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
+    /// Made afresh for every aggregate, so it can name no other.
+    private let aggregateUID: String
     private var ioProcID: AudioDeviceIOProcID?
     private var running = false
     private var gain: Float = 1
 
     init(tap: CATapDescription, name: String, outputDeviceUID: DeviceUID?, sampleRate: Double) throws {
         description = tap
+        aggregateUID = "\(name).\(UUID().uuidString)"
         if let outputDeviceUID {
             guard let device = AudioObject.device(forUID: outputDeviceUID) else {
                 throw SessionError.deviceNotFound(outputDeviceUID)
@@ -69,7 +72,7 @@ final class TapIO: @unchecked Sendable {
                 throw SessionError.unsupportedFormat("tap is not interleaved Float32")
             }
             let description = Self.aggregateDescription(
-                uid: "\(name).\(UUID().uuidString)", name: name, outputDeviceUID: outputDeviceUID, tapUUID: tap.uuid
+                uid: aggregateUID, name: name, outputDeviceUID: outputDeviceUID, tapUUID: tap.uuid
             )
             try Self.check(AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregateID), "create aggregate")
             // The audio callback reads the first input stream and takes it
@@ -151,9 +154,16 @@ final class TapIO: @unchecked Sendable {
     /// may name another app's objects: forget them without calling the HAL.
     /// The strip is deliberately not freed, in case an IO thread of the old
     /// connection is still unwinding; that is a few hundred bytes per restart.
+    ///
+    /// Unless it turns out to be alive: built in the instant between the
+    /// service coming back and the news of it, it looks stale and is not.
+    /// Forgotten, it would go on muting and playing for good.
     func abandon() {
         lock.lock()
         defer { lock.unlock() }
+        if aggregateID != kAudioObjectUnknown, AudioObject.device(forUID: aggregateUID) == aggregateID {
+            return tearDown()
+        }
         running = false
         ioProcID = nil
         aggregateID = AudioObjectID(kAudioObjectUnknown)
@@ -272,6 +282,11 @@ final class TapIO: @unchecked Sendable {
         if isStale { return abandon() }
         lock.lock()
         defer { lock.unlock() }
+        tearDown()
+    }
+
+    /// Only with the lock held.
+    private func tearDown() {
         if aggregateID != kAudioObjectUnknown {
             if let ioProcID {
                 if running { AudioDeviceStop(aggregateID, ioProcID) }
