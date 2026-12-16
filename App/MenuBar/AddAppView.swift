@@ -25,7 +25,7 @@ struct AddAppView: View {
                         Image(systemName: "chevron.left").font(.system(size: 10, weight: .bold))
                         Text("Mixer").font(.system(size: 12))
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Clear.quiet)
                     .frame(height: 22)
                     .contentShape(.rect)
                 }
@@ -41,7 +41,7 @@ struct AddAppView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Clear.quiet)
                 TextField("Search", text: $search)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
@@ -66,7 +66,7 @@ struct AddAppView: View {
                 if sample == nil, apps == nil {
                     ProgressView().controlSize(.small)
                 } else if listed.isEmpty {
-                    Text("No app with that name").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("No app with that name").font(.system(size: 12)).foregroundStyle(Clear.quiet)
                 }
             }
         }
@@ -102,7 +102,7 @@ struct AddAppView: View {
                     Spacer()
                     Image(systemName: isAdded ? "checkmark.circle.fill" : "plus.circle")
                         .font(.system(size: 15))
-                        .foregroundStyle(isAdded ? AnyShapeStyle(Clear.accent) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(isAdded ? AnyShapeStyle(Clear.accent) : AnyShapeStyle(Clear.quiet))
                 }
                 .padding(.horizontal, 6)
                 .frame(height: 32)

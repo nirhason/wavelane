@@ -59,7 +59,7 @@ struct ToneEditor: View {
                     Text("−12")
                 }
                 .font(.system(size: 8, weight: .medium).monospacedDigit())
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Clear.faint)
                 .frame(width: 18, height: BandSlider.height)
                 .accessibilityHidden(true)
                 BandSlider(
@@ -84,14 +84,14 @@ struct ToneEditor: View {
             .opacity(tone.equalizerOn ? 1 : 0.45)
 
             HStack(spacing: 8) {
-                Text("Balance").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                Text("L").font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text("Balance").font(.system(size: 11, weight: .semibold)).foregroundStyle(Clear.quiet)
+                Text("L").font(.system(size: 10)).foregroundStyle(Clear.faint)
                 BalanceSlider(
                     label: "\(name) balance",
                     balance: Binding(get: { tone.balance }, set: { new in change(final: false) { $0.balance = new } }),
                     onEditingChanged: editing
                 )
-                Text("R").font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text("R").font(.system(size: 10)).foregroundStyle(Clear.faint)
             }
         }
         .padding(12)
@@ -216,7 +216,7 @@ struct BandSlider: View {
             .frame(height: height)
             Text(showsValue ? BandScale.text(decibels).replacingOccurrences(of: " dB", with: "") : caption)
                 .font(.system(size: 9).monospacedDigit())
-                .foregroundStyle(showsValue ? .primary : .secondary)
+                .foregroundStyle(showsValue ? Color.primary : Clear.quiet)
                 .lineLimit(1)
                 .fixedSize()
                 .frame(height: 11)
@@ -312,7 +312,7 @@ struct ToneButton: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(inUse ? AnyShapeStyle(Clear.accent) : AnyShapeStyle(.secondary))
+        .foregroundStyle(inUse ? AnyShapeStyle(Clear.accent) : AnyShapeStyle(Clear.quiet))
         .help(inUse ? "Equalizer and balance: on" : "Equalizer and balance: off")
         .accessibilityLabel("Equalizer and balance for \(name)")
         .accessibilityValue(inUse ? "On" : "Off")

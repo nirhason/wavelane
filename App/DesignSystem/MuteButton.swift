@@ -21,7 +21,7 @@ struct MuteButton: View {
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)
-        .foregroundStyle(muted ? AnyShapeStyle(Clear.muted) : AnyShapeStyle(prominent ? .primary : .secondary))
+        .foregroundStyle(muted ? AnyShapeStyle(Clear.muted) : AnyShapeStyle(prominent ? Color.primary : Clear.quiet))
         .help(muted ? "Muted. Click to unmute" : "Mute")
         .accessibilityLabel(muted ? "Unmute \(name)" : "Mute \(name)")
     }

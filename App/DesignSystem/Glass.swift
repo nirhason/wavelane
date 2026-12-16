@@ -28,6 +28,11 @@ private struct GlassSheet<S: InsettableShape>: ViewModifier {
     let shape: S
     @Environment(\.accessibilityReduceTransparency) private var opaque
 
+    /// How much of the window colour lies over the glass, so that what is
+    /// written on it can be read over a bright or busy page. The owner chose
+    /// it from pictures (2026-12-16).
+    private static var veil: Double { 0.5 }
+
     /// With any material on it, the system draws the whole sheet less
     /// blurred: what is behind shows, and the edges bend it. The owner saw
     /// that by accident, when a slider's value appeared, and wants it always
@@ -52,6 +57,7 @@ private struct GlassSheet<S: InsettableShape>: ViewModifier {
         } else {
             content
                 .background { seeThrough }
+                .background { shape.fill(Color(nsColor: .windowBackgroundColor).opacity(Self.veil)) }
                 .glassEffect(.regular, in: shape)
         }
     }
@@ -65,6 +71,11 @@ enum Clear {
     static let boost = Color.orange
     /// Muted, wherever it is.
     static let muted = Color.red
+    /// Captions and quiet symbols. Lighter than the system's secondary
+    /// colour, which is too faint to read on glass over a bright page.
+    static let quiet = Color.primary.opacity(0.75)
+    /// Notes beside a row, one step quieter.
+    static let faint = Color.primary.opacity(0.62)
 }
 
 /// How tall the panel's list of apps may grow before it scrolls.

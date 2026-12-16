@@ -27,7 +27,7 @@ struct EndpointRow: View {
             HStack(spacing: 6) {
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Clear.quiet)
                 Spacer(minLength: 8)
                 deviceMenu
             }
@@ -97,7 +97,7 @@ struct EndpointRow: View {
                     .frame(maxWidth: 250, alignment: .trailing)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Clear.quiet)
             }
             .contentShape(.rect)
         }

@@ -160,14 +160,14 @@ struct MixerView: View {
                     ProgressView().controlSize(.mini)
                     Text("Waiting for audio access…")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Clear.quiet)
                 }
             }
             .padding(.top, sections.pinned.isEmpty ? 0 : 5)
             if sections.regular.isEmpty {
                 Text(sections.pinned.isEmpty ? "No app is playing sound" : "No other app is playing sound")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Clear.faint)
                     .frame(height: 34)
             }
             ForEach(sections.regular) { appRow($0) }
@@ -208,7 +208,7 @@ struct MixerView: View {
             }
             Text(text).font(.system(size: 11, weight: .semibold))
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Clear.quiet)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -295,7 +295,7 @@ struct MixerView: View {
                         Text(showHidden ? "Hide hidden apps" : "\(sections.hidden.count) hidden")
                             .font(.system(size: 11))
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Clear.quiet)
                     .frame(height: 22)
                     .contentShape(.rect)
                 }
@@ -308,7 +308,7 @@ struct MixerView: View {
                     Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
                     Text("Add Application…").font(.system(size: 11))
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Clear.quiet)
                 .padding(.horizontal, 4)
                 .frame(height: 22)
                 .contentShape(.rect)
@@ -337,7 +337,7 @@ struct MixerView: View {
             } label: {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Clear.quiet)
                     .frame(width: 22, height: 22)
                     .contentShape(.rect)
             }

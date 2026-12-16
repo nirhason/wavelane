@@ -238,25 +238,29 @@ The rules that define it:
   26, and one for the HUD. It is drawn see-through, less blurred than the
   system draws regular glass by itself, at the owner's wish (2026-12-16),
   and looks the same whether or not the pointer is on a control: nothing
-  that comes and goes on the sheet may be a material (`GlassSheet`). Rows,
-  sliders and meters are drawn on the glass, never as glass of their own.
-  The only other glass is a real button that needs attention ("Try Again").
-  With Reduce Transparency the sheet becomes the window background colour
-  with a hairline border.
+  that comes and goes on the sheet may be a material (`GlassSheet`).
+  Half-strength window colour lies over the glass, and captions and quiet
+  symbols are lighter than the system's secondary colour (`Clear.quiet`,
+  `Clear.faint`), so that everything can be read over a bright page:
+  captions measured 5.0 to 1 over a white page of text in dark mode, 2.6 to
+  1 before. Rows, sliders and meters are drawn on the glass, never as glass
+  of their own. The only other glass is a real button that needs attention
+  ("Try Again"). With Reduce Transparency the sheet becomes the window
+  background colour with a hairline border.
 - **Size and spacing.** Panel 430 points wide (400 until 2026-12-16; the
   larger icons and the output button needed the room), 16 of padding. A system row is
   a caption line and a slider line, 5 apart; system rows are 12 apart. An app
   row is one line, 34 high, 3 apart. Sections are separated by a divider with
   12 above and below.
 - **Type.** The system font throughout, no second typeface. Section and row
-  captions 11 semibold in the secondary colour; device names 12; app names
+  captions 11 semibold in the quiet colour; device names 12; app names
   12.5; notices 11. Numbers use monospaced digits.
 - **Colour.** The user's own system accent colour for slider fills and for
   anything switched on (an equalizer in use, an app sent to its own output).
   Orange only for boost above 100%, yellow only for a warning, red for
-  anything muted and for a meter near clipping. Everything else is the system's primary, secondary
-  and tertiary text colours. The panel has no brand colour; blue belongs to
-  the icon alone.
+  anything muted and for a meter near clipping. Everything else is the
+  system's primary text colour: full, quiet (75%) or faint (62%). The panel
+  has no brand colour; blue belongs to the icon alone.
 - **Sliders.** A 4-point track and a 16-point round white thumb. The value
   is not printed: it appears above the thumb while the pointer is on the
   slider. App sliders run to 400%: 100% sits at 70% of the track with a small

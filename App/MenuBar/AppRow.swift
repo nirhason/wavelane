@@ -47,15 +47,15 @@ struct AppRow: View {
             if let note {
                 Image(systemName: note.symbol)
                     .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Clear.faint)
                 Text(note.text)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Clear.quiet)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: note == .unsupportedOutput ? "info.circle" : "lock.fill")
                     .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Clear.faint)
                     .frame(width: 20)
                     .help(note.help)
                     .accessibilityLabel(note.help)
@@ -169,7 +169,7 @@ struct AppRow: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(app.outputDeviceUID == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Clear.accent))
+                .foregroundStyle(app.outputDeviceUID == nil ? AnyShapeStyle(Clear.quiet) : AnyShapeStyle(Clear.accent))
                 .frame(width: 24, height: 22)
                 .contentShape(.rect)
         }
@@ -207,7 +207,7 @@ private struct PinButton: View {
         Button(action: action) {
             Image(systemName: "pin.fill")
                 .font(.system(size: 7.5, weight: .bold))
-                .foregroundStyle(pinned ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                .foregroundStyle(pinned ? AnyShapeStyle(.white) : AnyShapeStyle(Clear.quiet))
                 .frame(width: 15, height: 15)
                 .background {
                     Circle().fill(pinned ? AnyShapeStyle(Clear.accent) : AnyShapeStyle(Color(nsColor: .windowBackgroundColor)))
