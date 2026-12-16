@@ -158,6 +158,13 @@ import Testing
         #expect(notice.text.contains("quits"))
     }
 
+    /// It can come up while the user types in another app.
+    @Test @MainActor func returnDoesNotInstall() {
+        let buttons = notice(control: .software).alert().buttons
+        #expect(buttons.map(\.title) == ["Install and Reopen", "Not Now"])
+        #expect(buttons.map(\.keyEquivalent) == ["", "\u{1b}"])
+    }
+
     @Test func itWarnsOfAnOutputThatJumpsToFullVolume() {
         #expect(warns(notice(control: .software)))
         #expect(warns(notice(control: .software, level: 1, muted: true)))

@@ -27,15 +27,24 @@ struct InstallNotice: Equatable {
         return snapshot.devices.first { $0.uid == output.deviceUID }?.name ?? "the output"
     }
 
-    /// True if the user chose to install.
+    /// True if the user chose to install. The question comes up when the
+    /// download is done, and by then they may be typing somewhere else: it
+    /// is shown in front, but takes no keyboard, and Return does not answer
+    /// yes to something that can make the sound jump.
     @MainActor
     func ask() -> Bool {
+        let alert = alert()
+        DispatchQueue.main.async { alert.window.orderFrontRegardless() }
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    @MainActor
+    func alert() -> NSAlert {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
-        alert.addButton(withTitle: "Install and Reopen")
+        alert.addButton(withTitle: "Install and Reopen").keyEquivalent = ""
         alert.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
-        NSApp.activate()
-        return alert.runModal() == .alertFirstButtonReturn
+        return alert
     }
 }

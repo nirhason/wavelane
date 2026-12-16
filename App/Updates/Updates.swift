@@ -43,6 +43,8 @@ final class Updates {
     private(set) var checksAutomatically: Bool
     /// For the menu-bar icon, which is outside SwiftUI.
     @ObservationIgnored var onChange: () -> Void = {}
+    /// The update window is about to open; the panel would cover it.
+    @ObservationIgnored var onCheck: () -> Void = {}
 
     @ObservationIgnored private let service: UpdateService
     @ObservationIgnored private let defaults: UserDefaults?
@@ -63,7 +65,10 @@ final class Updates {
         service.onEvent = { [weak self] in self?.take($0) }
     }
 
-    func check() { service.check() }
+    func check() {
+        onCheck()
+        service.check()
+    }
 
     func setChecksAutomatically(_ on: Bool) {
         service.checksAutomatically = on

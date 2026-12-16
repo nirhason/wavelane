@@ -9,7 +9,7 @@ import Sparkle
 final class SparkleUpdateService: NSObject, UpdateService {
     var onEvent: (UpdateEvent) -> Void = { _ in }
     private var updater: SPUUpdater?
-    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MenuBarApp", category: "updates")
+    fileprivate static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "MenuBarApp", category: "updates")
 
     /// Nil when this build has nowhere to get updates from, as every
     /// development build, or no key to check them with.
@@ -26,7 +26,7 @@ final class SparkleUpdateService: NSObject, UpdateService {
         do {
             try updater.start()
         } catch {
-            Self.log.error("updates are off: \(error.localizedDescription)")
+            Self.log.error("updates are off: \(error.localizedDescription, privacy: .public)")
             return nil
         }
         self.updater = updater
@@ -75,7 +75,7 @@ extension SparkleUpdateService: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-        if let error { Self.log.info("check ended: \(error.localizedDescription)") }
+        if let error { Self.log.info("check ended: \(error.localizedDescription, privacy: .public)") }
         onEvent(.finished)
     }
 }
@@ -102,11 +102,26 @@ private final class ConfirmingUserDriver: SPUStandardUserDriver {
         with appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void
     ) {
         version = appcastItem.displayVersionString
+        SparkleUpdateService.log.notice("found \(self.version, privacy: .public), stage \(state.stage.rawValue), asked for \(state.userInitiated)")
         super.showUpdateFound(with: appcastItem, state: state, reply: reply)
+        if state.userInitiated { bringForward() }
+    }
+
+    override func showUpdateInFocus() {
+        super.showUpdateInFocus()
+        bringForward()
+    }
+
+    /// macOS may decline to make a menu-bar app the active one, and Sparkle's
+    /// window then opens behind the app in use.
+    private func bringForward() {
+        NSApp.orderedWindows.first { $0.isVisible && $0.level == .normal }?.orderFrontRegardless()
     }
 
     override func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
         // "Skip" here means: cancel, and install nothing when the app quits.
-        reply(confirmInstall(version) ? .install : .skip)
+        let agreed = confirmInstall(version)
+        SparkleUpdateService.log.notice("ready to install \(self.version, privacy: .public), the user said \(agreed ? "yes" : "no", privacy: .public)")
+        reply(agreed ? .install : .skip)
     }
 }

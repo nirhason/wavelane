@@ -37,6 +37,7 @@ final class StatusItemController {
         }
         updateIcon(model.snapshot)
         model.onSnapshot = { [weak self] in self?.updateIcon($0) }
+        model.updates?.onCheck = { [weak self] in self?.closePanel() }
         model.updates?.onChange = { [weak self] in self.map { $0.updateIcon($0.model.snapshot) } }
     }
 
