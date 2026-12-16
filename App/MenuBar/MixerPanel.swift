@@ -43,6 +43,17 @@ final class MixerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// A click anywhere lets go of the control that had the arrow keys; one
+    /// on a slider then takes them for itself. A field being typed in keeps
+    /// them, so that an app can be picked and the search go on.
+    override func sendEvent(_ event: NSEvent) {
+        KeyboardUse.shared.noticed(event.type)
+        if event.type == .leftMouseDown || event.type == .rightMouseDown, !(firstResponder is NSText) {
+            makeFirstResponder(nil)
+        }
+        super.sendEvent(event)
+    }
+
     /// How tall the sheet is, as it last said.
     var sheetHeight: CGFloat = 0
 

@@ -72,6 +72,9 @@ enum Clear {
     static let accentText = Color.accentColor.mix(with: .primary, by: 0.4)
     /// The part of a slider, and the number, above 100%.
     static let boost = Color.orange
+    /// A meter near full scale, and one whose sound is being held back.
+    static let loud = Color.yellow
+    static let clipping = Color.red
     /// Muted, wherever it is.
     static let muted = Color.red
     /// Captions and quiet symbols. Lighter than the system's secondary
@@ -104,6 +107,8 @@ final class PanelLayout {
     var toneEditor: String?
     /// The list of installed apps is showing in place of the mixer.
     var isAddingApp = false
+    /// The open equaliser is asking for the name of a new preset.
+    var isNamingPreset = false
 }
 
 enum Symbols {

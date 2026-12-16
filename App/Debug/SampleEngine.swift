@@ -152,7 +152,9 @@ final class SampleEngine: @unchecked Sendable {
             let t = time + Double(index) * 7.31
             let beat = pow(1 - (t * 2).truncatingRemainder(dividingBy: 1), 2.2)
             let swell = (sin(t * 0.9) + 1) / 2
-            let raw = Float(0.05 + 0.3 * beat + 0.2 * swell) * Float.random(in: 0.85...1.1)
+            // A boosted app is loud, so that yellow and red are seen too.
+            let base: Float = app.volume >= 1 ? 0.45 : 0.05
+            let raw = (base + Float(0.3 * beat + 0.2 * swell)) * Float.random(in: 0.85...1.1)
             let wanted = app.muted ? 0 : raw * BoostMapping.gain(forVolume: app.volume)
             let limited = wanted > 0.98
             let peak = min(0.98, wanted)

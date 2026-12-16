@@ -43,6 +43,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItemController = controller
             showDevelopmentAids(controller: controller)
             if CommandLine.arguments.contains("--tour") { tour(controller.layout) }
+            // The equaliser open under an app's row, and what a right click shows.
+            if CommandLine.arguments.contains("--show-equalizer") { controller.layout.toneEditor = "com.google.Chrome" }
+            if CommandLine.arguments.contains("--show-menu") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { controller.showMenu() }
+            }
             return
         }
         #endif

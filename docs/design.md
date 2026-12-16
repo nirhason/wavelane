@@ -257,7 +257,7 @@ The rules that define it:
   12.5; notices 11. Numbers use monospaced digits.
 - **Colour.** The user's own system accent colour for slider fills and for
   anything switched on (an equalizer in use, an app sent to its own output).
-  Orange only for boost above 100%, yellow only for a warning, red for
+  Orange only for boost above 100%, yellow for a warning and a loud meter, red for
   anything muted and for a meter near clipping. Everything else is the
   system's primary text colour: full, quiet (75%) or faint (62%). The panel
   has no brand colour; blue belongs to the icon alone.
@@ -269,8 +269,22 @@ The rules that define it:
   percentage has a fixed place, 32 points wide, in every app row, empty when
   the app is not boosted: the slider must not change length while it is
   dragged across 100%, or the thumb slips from under the pointer.
-- **Meters.** A 2-point hairline just under each track, in the text colour,
-  turning red near the top. Present, never loud.
+- **Meters.** A 2.5-point hairline just under each track, from the track's
+  start to its end (asked for by the owner, 2026-12-16; it used to start
+  under the thumb's first position). Grey, yellow from 6 dB under full
+  scale, and that stretch is red while a boost is being held back from
+  clipping. Not green: green would read as more of the volume slider.
+- **Focus.** The ring around a thumb shows only while the keyboard is in use,
+  never after a click. A click anywhere in the panel lets go of the slider
+  that had the arrow keys.
+- **The user's own presets** (asked for by the owner, 2026-12-16). "Save as
+  Preset…" in the equalizer's preset menu turns the editor's title into a
+  name field; saving under a name of one's own in use replaces it. They hold
+  the bands and the preamp, not the balance, work for every app and the
+  output, and are kept in the app's preferences (`SavedPresets`), not in the
+  engine's settings file.
+- **The menu-bar icon.** A click opens the panel; a right click, or one with
+  Control held down, opens the same menu as the panel's gear (`SettingsMenu`).
 - **Rows.** System rows: Output, Input, Sound Effects, each with a device
   menu on the caption line and a mute button left of the slider. App rows:
   icon (28) with a pin on its top left corner, name, mute, slider, equalizer

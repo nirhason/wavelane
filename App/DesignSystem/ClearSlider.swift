@@ -3,6 +3,7 @@ import SwiftUI
 struct SliderInteraction: Equatable {
     var dragging = false
     var hovering = false
+    /// The arrow keys move it, and the keyboard is in use.
     var focused = false
 }
 
@@ -33,7 +34,7 @@ struct TrackSlider<Content: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            content(SliderInteraction(dragging: dragging, hovering: hovering && isEnabled, focused: focused), geometry.size)
+            content(SliderInteraction(dragging: dragging, hovering: hovering && isEnabled, focused: focused && KeyboardUse.shared.isActive), geometry.size)
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .contentShape(.rect)
                 .gesture(drag(in: geometry.size), isEnabled: isEnabled)
@@ -104,6 +105,29 @@ struct MeterReader<Content: View>: View {
     var body: some View { content(meter()) }
 }
 
+/// What is playing now: a hairline as long as the track above it, starting
+/// where the track starts. Grey, yellow where it nears full scale, and red
+/// there while a boost is being held back from clipping.
+struct LevelMeter: View {
+    let reading: MeterReading
+    let length: CGFloat
+
+    var body: some View {
+        let loud = MeterBallistics.loudFrom
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(Color.primary.opacity(0.5))
+                .frame(width: length * min(reading.position, loud))
+            Rectangle()
+                .fill(reading.limited ? Clear.clipping : Clear.loud)
+                .frame(width: length * max(0, reading.position - loud))
+        }
+        .frame(height: 2.5)
+        .clipShape(Capsule())
+        .opacity(reading.position > 0.005 ? 1 : 0)
+    }
+}
+
 /// A thin track with a round white thumb. The meter is a hairline just under
 /// the track; the value appears above the thumb only while it is in use.
 struct ClearSlider: View {
@@ -159,13 +183,8 @@ struct ClearSlider: View {
                         .frame(width: x - unityX, height: 4)
                         .offset(x: unityX)
                 }
-                MeterReader(meter: meter) { reading in
-                    Capsule()
-                        .fill(reading.limited ? Color.red : Color.primary.opacity(0.55))
-                        .frame(width: max(0, travel * reading.position), height: 2)
-                        .opacity(reading.position > 0.005 ? 1 : 0)
-                        .offset(x: thumb / 2, y: 6)
-                }
+                MeterReader(meter: meter) { LevelMeter(reading: $0, length: size.width) }
+                    .offset(y: 6.5)
                 .accessibilityHidden(true)
                 Circle()
                     .fill(.white)

@@ -43,8 +43,32 @@ final class StatusItemController {
     var isPanelVisible: Bool { panel?.isVisible ?? false }
     var panelFrame: NSRect? { isPanelVisible ? panel?.sheetFrame : nil }
 
+    /// A click opens the panel; a right click, or one with Control held
+    /// down, the same menu as the panel's gear.
     @objc private func statusItemClicked() {
-        togglePanel()
+        if let event = NSApp.currentEvent, Self.asksForMenu(event.type, event.modifierFlags) {
+            showMenu()
+        } else {
+            togglePanel()
+        }
+    }
+
+    static func asksForMenu(_ type: NSEvent.EventType, _ modifiers: NSEvent.ModifierFlags) -> Bool {
+        type == .rightMouseDown || (type == .leftMouseDown && modifiers.contains(.control))
+    }
+
+    func showMenu() {
+        guard let button = statusItem.button else { return }
+        closePanel()
+        loginItem?.refresh()
+        let menu = NSHostingMenu(rootView: SettingsMenu(
+            model: model, loginItem: loginItem,
+            onShowPermissions: { [weak self] in self?.onShowPermissions() },
+            onSaveProfile: { [weak self] in self?.saveProfile() }
+        ))
+        button.highlight(true)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + Glass.panelGap), in: button)
+        button.highlight(false)
     }
 
     func togglePanel() {
@@ -69,11 +93,12 @@ final class StatusItemController {
         // It may have been changed in System Settings since.
         loginItem?.refresh()
         layout.isAddingApp = false
+        layout.isNamingPreset = false
         let panel = self.panel ?? makePanel()
         self.panel = panel
         place(panel)
         panel.makeKeyAndOrderFront(nil)
-        // Nothing is ringed until the Tab key asks for it.
+        // Nothing is ringed until a key asks for it.
         panel.makeFirstResponder(nil)
         statusItem.button?.highlight(true)
         installDismissal()
@@ -143,12 +168,19 @@ final class StatusItemController {
         }) {
             monitors.append(monitor)
         }
-        // Escape: out of the list of apps first, then out of the panel.
+        // Escape: out of the list of apps or the naming of a preset first,
+        // then out of the panel.
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard event.keyCode == 53 else { return event }
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.layout.isAddingApp { self.layout.isAddingApp = false } else { self.closePanel() }
+                if self.layout.isAddingApp {
+                    self.layout.isAddingApp = false
+                } else if self.layout.isNamingPreset {
+                    self.layout.isNamingPreset = false
+                } else {
+                    self.closePanel()
+                }
             }
             return nil
         }) {

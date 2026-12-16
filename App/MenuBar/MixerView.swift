@@ -52,7 +52,10 @@ struct MixerView: View {
         .animation(reduceMotion ? nil : Glass.transition, value: showHidden)
         .animation(reduceMotion ? nil : Glass.transition, value: layout.isAddingApp)
         .animation(reduceMotion ? nil : Glass.transition, value: snapshot.apps.map { "\($0.id)\($0.pinned)\($0.hidden)" })
-        .onChange(of: openEditor) { _, kept in layout.toneEditor = kept }
+        .onChange(of: openEditor) { _, kept in
+            layout.toneEditor = kept
+            layout.isNamingPreset = false
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeightChange($0) }
     }
 
@@ -83,7 +86,7 @@ struct MixerView: View {
                     let output = snapshot.output.deviceUID
                     ToneEditor(
                         name: model.device(output)?.name ?? "the output",
-                        engineTone: snapshot.outputTone, key: "tone:output", model: model,
+                        engineTone: snapshot.outputTone, key: "tone:output", model: model, layout: layout,
                         command: { .setOutputTone($0, of: output) }
                     )
                     // A different output has a different tone: start afresh.
@@ -190,7 +193,7 @@ struct MixerView: View {
             }
             if open {
                 ToneEditor(
-                    name: app.name, engineTone: app.tone, key: "tone:\(app.id)", model: model,
+                    name: app.name, engineTone: app.tone, key: "tone:\(app.id)", model: model, layout: layout,
                     command: { .setAppTone(app.id, $0) }
                 )
                 .padding(.bottom, 5)
@@ -244,43 +247,6 @@ struct MixerView: View {
         }
     }
 
-    /// Named sets of what every app sounds like.
-    private var profilesMenu: some View {
-        Menu("Profiles") {
-            ForEach(snapshot.profiles, id: \.self) { name in
-                Toggle(name, isOn: Binding(
-                    get: { snapshot.activeProfile == name },
-                    set: { _ in model.send(.applyProfile(name)) }
-                ))
-            }
-            if !snapshot.profiles.isEmpty { Divider() }
-            Button("Save Current as Profile…", action: onSaveProfile)
-                .disabled(snapshot.profiles.count >= Config.profileLimit)
-            if !snapshot.profiles.isEmpty {
-                Menu("Delete Profile") {
-                    ForEach(snapshot.profiles, id: \.self) { name in
-                        Button(name) { model.send(.deleteProfile(name)) }
-                    }
-                }
-            }
-        }
-    }
-
-    /// The outputs to switch to by themselves when they connect.
-    private var preferredOutputs: some View {
-        let menu = OutputPriorityMenu(priority: snapshot.outputPriority, devices: snapshot.devices)
-        return Menu("Preferred Outputs") {
-            Text("Switch to the first one that is connected")
-            Divider()
-            ForEach(menu.items, id: \.uid) { item in
-                Toggle(item.title, isOn: Binding(
-                    get: { item.isOn },
-                    set: { _ in model.send(.setOutputPriority(menu.toggling(item.uid))) }
-                ))
-            }
-        }
-    }
-
     // MARK: Footer
 
     private var footer: some View {
@@ -320,20 +286,10 @@ struct MixerView: View {
                     Toggle("Show Hidden Apps", isOn: $showHidden)
                     Divider()
                 }
-                profilesMenu
-                preferredOutputs
-                Button("Permissions…", action: onShowPermissions)
-                if let loginItem {
-                    Toggle("Open at Login", isOn: Binding(
-                        get: { loginItem.isOn },
-                        set: { loginItem.set($0) }
-                    ))
-                }
-                Divider()
-                Button("Quit \(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Wavelane")") {
-                    NSApplication.shared.terminate(nil)
-                }
-                .keyboardShortcut("q")
+                SettingsMenu(
+                    model: model, loginItem: loginItem,
+                    onShowPermissions: onShowPermissions, onSaveProfile: onSaveProfile
+                )
             } label: {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 13))

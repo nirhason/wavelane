@@ -191,3 +191,61 @@ import Testing
         #expect(box.position == 0.7)
     }
 }
+
+/// The ring around a slider's thumb, and the keys it stands for.
+@MainActor @Suite(.serialized) struct KeyboardFocusTests {
+    private func press(_ type: NSEvent.EventType, at point: NSPoint, in panel: NSPanel) async throws {
+        panel.sendEvent(try #require(NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        )))
+        try await Task.sleep(for: .milliseconds(50))
+    }
+
+    private func key(_ code: UInt16, _ character: Int, in panel: NSPanel) async throws {
+        let text = String(UnicodeScalar(character)!)
+        panel.sendEvent(try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+            characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code
+        )))
+        try await Task.sleep(for: .milliseconds(50))
+    }
+
+    private final class Box { var position = 0.5 }
+
+    @Test func aClickElsewhereLetsGoOfTheSlider() async throws {
+        let box = Box()
+        let slider = ClearSlider(
+            label: "Test", valueText: "", position: Binding(get: { box.position }, set: { box.position = $0 })
+        )
+        let panel = MixerPanel(rootView: VStack(spacing: 60) {
+            slider.frame(width: 200)
+            Color.clear.frame(width: 200, height: 60)
+        })
+        panel.setFrame(NSRect(x: -20_000, y: -20_000, width: 502, height: 300), display: true)
+        panel.orderBack(nil)
+        panel.makeKey()
+        defer { panel.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(200))
+
+        let onSlider = NSPoint(x: 251, y: 300 - Glass.panelGap - 10)
+        let elsewhere = NSPoint(x: 251, y: 300 - Glass.panelGap - 110)
+
+        try await press(.leftMouseDown, at: onSlider, in: panel)
+        try await press(.leftMouseUp, at: onSlider, in: panel)
+        #expect(!KeyboardUse.shared.isActive)
+        let clicked = box.position
+        // The arrow keys still work on the slider just clicked.
+        try await key(124, NSRightArrowFunctionKey, in: panel)
+        #expect(KeyboardUse.shared.isActive)
+        #expect(abs(box.position - clicked - 0.02) < 1e-6)
+
+        try await press(.leftMouseDown, at: elsewhere, in: panel)
+        try await press(.leftMouseUp, at: elsewhere, in: panel)
+        #expect(!KeyboardUse.shared.isActive)
+        let left = box.position
+        try await key(124, NSRightArrowFunctionKey, in: panel)
+        #expect(box.position == left)
+    }
+}

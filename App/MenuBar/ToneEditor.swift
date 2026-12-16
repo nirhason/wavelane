@@ -13,6 +13,7 @@ struct ToneEditor: View {
     /// Tells this editor's throttled changes apart from another's.
     let key: String
     let model: MixerModel
+    let layout: PanelLayout
     /// The command that sets this tone.
     let command: (Tone) -> EngineCommand
 
@@ -23,32 +24,24 @@ struct ToneEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
-                Text("Equalizer").font(.system(size: 12.5, weight: .semibold))
-                Spacer()
-                Menu(TonePresets.name(matching: tone) ?? (tone.equalizerOn ? "Custom" : "Presets")) {
-                    ForEach(TonePresets.all, id: \.name) { preset in
-                        Button(preset.name) {
-                            change(final: true) {
-                                $0.bands = preset.bands
-                                $0.preamp = 0
-                                $0.equalizerOn = true
-                            }
-                        }
-                    }
+                if layout.isNamingPreset {
+                    PresetNameField(presets: model.presets, tone: tone) { layout.isNamingPreset = false }
+                } else {
+                    Text("Equalizer").font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    presetMenu
+                    Toggle("Equalizer on", isOn: Binding(
+                        get: { tone.equalizerOn },
+                        set: { on in change(final: true) { $0.equalizerOn = on } }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .labelsHidden()
+                    // Named outright: a tint of `accentColor` comes out as the default blue.
+                    .tint(Color(nsColor: .controlAccentColor))
                 }
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel("Equalizer presets for \(name)")
-                Toggle("Equalizer on", isOn: Binding(
-                    get: { tone.equalizerOn },
-                    set: { on in change(final: true) { $0.equalizerOn = on } }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .labelsHidden()
-                // Named outright: a tint of `accentColor` comes out as the default blue.
-                .tint(Color(nsColor: .controlAccentColor))
             }
+            .frame(height: 20)
 
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .trailing) {
@@ -102,6 +95,44 @@ struct ToneEditor: View {
         .accessibilityLabel("Equalizer for \(name)")
     }
 
+    private var presetMenu: some View {
+        let saved = model.presets.all
+        let current = TonePresets.name(matching: tone, saved: saved)
+        return Menu(current ?? (tone.equalizerOn ? "Custom" : "Presets")) {
+            ForEach(TonePresets.all, id: \.name) { preset in
+                Button(preset.name) { use(preset) }
+            }
+            if !saved.isEmpty {
+                Section("Your Presets") {
+                    ForEach(saved, id: \.name) { preset in
+                        Button(preset.name) { use(preset) }
+                    }
+                }
+            }
+            Divider()
+            Button("Save as Preset…") { layout.isNamingPreset = true }
+                .disabled(current != nil || !tone.equalizerOn)
+            if !saved.isEmpty {
+                Menu("Delete Preset") {
+                    ForEach(saved, id: \.name) { preset in
+                        Button(preset.name) { model.presets.delete(preset.name) }
+                    }
+                }
+            }
+        }
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("Equalizer presets for \(name)")
+    }
+
+    private func use(_ preset: TonePreset) {
+        change(final: true) {
+            $0.bands = preset.bands
+            $0.preamp = preset.preamp
+            $0.equalizerOn = true
+        }
+    }
+
     /// Moving a band is asking to hear it: the equaliser comes on.
     private func drag(_ edit: (inout Tone) -> Void) {
         change(final: false) {
@@ -134,6 +165,44 @@ struct ToneEditor: View {
     }
 }
 
+/// Takes the place of the equaliser's title while a preset is being named,
+/// so that the bands stay in sight and the panel stays open.
+private struct PresetNameField: View {
+    let presets: SavedPresets
+    let tone: Tone
+    let onDone: () -> Void
+
+    @State private var name = ""
+    @FocusState private var typing: Bool
+
+    private var check: SavedPresets.NameCheck { presets.check(name) }
+    private var canSave: Bool { check == .new || check == .replaces }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("Preset name", text: $name)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .focused($typing)
+                .onSubmit(save)
+                .padding(.horizontal, 8)
+                .frame(height: 20)
+                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            if check == .builtIn {
+                Text("Name in use").font(.system(size: 11)).foregroundStyle(Clear.quiet).fixedSize()
+            }
+            Button("Cancel", action: onDone)
+            Button(check == .replaces ? "Replace" : "Save", action: save).disabled(!canSave)
+        }
+        .controlSize(.small)
+        .onAppear { typing = true }
+    }
+
+    private func save() {
+        if presets.save(name, from: tone) { onDone() }
+    }
+}
+
 /// One band: a short upright slider, no change in the middle.
 struct BandSlider: View {
     let label: String
@@ -150,7 +219,8 @@ struct BandSlider: View {
     static let height: CGFloat = 104
     private let height = Self.height
 
-    private var showsValue: Bool { dragging || hovering || focused }
+    private var ringed: Bool { focused && KeyboardUse.shared.isActive }
+    private var showsValue: Bool { dragging || hovering || ringed }
 
     private func nudge(_ steps: Int) {
         let moved = BandScale.nudged(decibels, by: steps)
@@ -181,7 +251,7 @@ struct BandSlider: View {
                         .fill(.white)
                         .shadow(color: .black.opacity(0.28), radius: 1.5, y: 1)
                         .overlay(Circle().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5))
-                        .overlay(Circle().stroke(Clear.accent, lineWidth: focused ? 2.5 : 0).padding(-2.5))
+                        .overlay(Circle().stroke(Clear.accent, lineWidth: ringed ? 2.5 : 0).padding(-2.5))
                         .frame(width: thumb, height: thumb)
                         .scaleEffect(dragging ? 1.12 : 1)
                         .offset(y: y - thumb / 2)

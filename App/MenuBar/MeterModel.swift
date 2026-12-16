@@ -18,6 +18,8 @@ struct MeterReading: Equatable {
 enum MeterBallistics {
     /// The quietest level that still shows; the bar's left end.
     static let floorDecibels = -48.0
+    /// Where the bar turns yellow: 6 dB under full scale.
+    static let loudFrom = 1 - 6 / -floorDecibels
     /// Bar lengths per second: a full bar empties in a second and a third.
     static let fallPerSecond = 0.75
     static let limitHoldSeconds = 0.3

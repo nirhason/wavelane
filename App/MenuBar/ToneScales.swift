@@ -91,25 +91,46 @@ enum BalanceScale {
     }
 }
 
-/// A few shapes to start from. Plain ones, of our own making.
-enum TonePresets {
-    struct Preset {
-        let name: String
-        let bands: [Float]
+/// A named setting of the bands and the preamp.
+struct TonePreset: Codable, Equatable {
+    let name: String
+    let bands: [Float]
+    let preamp: Float
+
+    init(name: String, bands: [Float], preamp: Float = 0) {
+        func kept(_ decibels: Float) -> Float {
+            decibels.isFinite ? min(Tone.maximumDecibels, max(-Tone.maximumDecibels, decibels)) : 0
+        }
+        self.name = name
+        self.bands = Tone(bands: bands).bands.map(kept)
+        self.preamp = kept(preamp)
     }
 
-    static let all: [Preset] = [
-        Preset(name: "Flat", bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-        Preset(name: "More Bass", bands: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]),
-        Preset(name: "Less Bass", bands: [-6, -5, -4, -2, 0, 0, 0, 0, 0, 0]),
-        Preset(name: "More Treble", bands: [0, 0, 0, 0, 0, 0, 2, 4, 5, 6]),
-        Preset(name: "Clear Voices", bands: [-3, -2, -1, 0, 2, 4, 4, 2, 0, -1]),
-        Preset(name: "Quiet Listening", bands: [6, 4, 2, 0, -1, -1, 0, 2, 4, 5]),
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            name: try container.decode(String.self, forKey: .name),
+            bands: try container.decode([Float].self, forKey: .bands),
+            preamp: try container.decode(Float.self, forKey: .preamp)
+        )
+    }
+}
+
+/// A few shapes to start from. Plain ones, of our own making.
+enum TonePresets {
+    static let all: [TonePreset] = [
+        TonePreset(name: "Flat", bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        TonePreset(name: "More Bass", bands: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]),
+        TonePreset(name: "Less Bass", bands: [-6, -5, -4, -2, 0, 0, 0, 0, 0, 0]),
+        TonePreset(name: "More Treble", bands: [0, 0, 0, 0, 0, 0, 2, 4, 5, 6]),
+        TonePreset(name: "Clear Voices", bands: [-3, -2, -1, 0, 2, 4, 4, 2, 0, -1]),
+        TonePreset(name: "Quiet Listening", bands: [6, 4, 2, 0, -1, -1, 0, 2, 4, 5]),
     ]
 
     /// The preset whose bands these are, if the equaliser is on and at one.
-    static func name(matching tone: Tone) -> String? {
-        guard tone.equalizerOn, tone.preamp == 0 else { return nil }
-        return all.first { $0.bands == tone.bands }?.name
+    /// The user's own come first: they gave it that name.
+    static func name(matching tone: Tone, saved: [TonePreset] = []) -> String? {
+        guard tone.equalizerOn else { return nil }
+        return (saved + all).first { $0.bands == tone.bands && $0.preamp == tone.preamp }?.name
     }
 }

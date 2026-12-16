@@ -13,6 +13,10 @@ import Testing
         #expect(abs(MeterBallistics.position(forPeak: 0.0631) - 0.5) < 0.001)     // -24 dB
     }
 
+    @Test func yellowBeginsSixDecibelsUnderFullScale() {
+        #expect(abs(MeterBallistics.position(forPeak: 0.5012) - MeterBallistics.loudFrom) < 0.001)
+    }
+
     @Test func louderThanFullScaleStillFillsTheBarAndNoMore() {
         #expect(MeterBallistics.position(forPeak: 3.9) == 1)
     }
