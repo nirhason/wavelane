@@ -109,6 +109,14 @@ float sc_eq_band_frequency(uint32_t band);
 /// follow the one before on the device's clock.
 void sc_strip_set_eq(sc_strip *strip, const float gains_db[_Nonnull SC_EQ_BANDS], float preamp_db);
 
+/// The same again, for the output the strip plays to: a second equaliser
+/// after the first, with the same bands and the same limits. A strip that
+/// stands for one app carries the app's own setting in the first and its
+/// output's in the second; a strip that stands for a whole output uses the
+/// second alone. Both travel to the audio thread together, so the two
+/// setters share the rule of one caller at a time between them.
+void sc_strip_set_output_eq(sc_strip *strip, const float gains_db[_Nonnull SC_EQ_BANDS], float preamp_db);
+
 /// Pure. How much the equaliser, set like this, raises or lowers a steady
 /// tone of this frequency: 1 means not at all. For drawing the curve.
 float sc_eq_response(const float gains_db[_Nonnull SC_EQ_BANDS], float preamp_db,
@@ -119,6 +127,10 @@ float sc_eq_response(const float gains_db[_Nonnull SC_EQ_BANDS], float preamp_db
 /// on the first two channels of an output that has at least two. Takes
 /// effect with a 10 ms ramp. A value that is not a number means 0.
 void sc_strip_set_balance(sc_strip *strip, float balance);
+
+/// The output's own balance, after the app's: each turns its other side
+/// down, and together they multiply.
+void sc_strip_set_output_balance(sc_strip *strip, float balance);
 
 /// Any non-realtime thread; lock-free. Peaks reset on read.
 void sc_strip_read_stats(sc_strip *strip, sc_strip_stats *out);

@@ -9,6 +9,14 @@ namespace {
 // The equaliser filters this many channels; any beyond pass as they are.
 constexpr uint32_t kEqChannels = 8;
 
+// A strip carries two equalisers, one after the other: the app's own, and
+// that of the output it plays to. They are the same ten bands each, kept in
+// one row of slots: the app's first, then the output's.
+constexpr uint32_t kEqStages = 2;
+constexpr uint32_t kEqSlots = kEqStages * SC_EQ_BANDS;
+constexpr uint32_t kEqOwnStage = 0;
+constexpr uint32_t kEqOutputStage = 1;
+
 // One band, as the five numbers of its filter.
 struct EqBand {
     double b0, b1, b2, a1, a2;
@@ -19,11 +27,11 @@ struct EqBand {
 struct EqBank {
     bool active = false;   // false: the sound passes untouched
     double preamp = 1.0;
-    uint32_t count = 0;    // bands in use
-    uint32_t band_of[SC_EQ_BANDS] = {};  // which band each filter in use is
-    EqBand bands[SC_EQ_BANDS] = {};
-    double z1[kEqChannels][SC_EQ_BANDS] = {};
-    double z2[kEqChannels][SC_EQ_BANDS] = {};
+    uint32_t count = 0;    // filters in use
+    uint32_t band_of[kEqSlots] = {};  // which slot each filter in use is
+    EqBand bands[kEqSlots] = {};
+    double z1[kEqChannels][kEqSlots] = {};
+    double z2[kEqChannels][kEqSlots] = {};
 };
 
 } // namespace
@@ -38,6 +46,7 @@ struct sc_strip {
     uint32_t limiter_hold_frames = 0;        // set once at creation
     float limiter_release = 0.0f;            // set once at creation; per-frame factor
     sc_gain_ramp balance;                    // IO thread only; -1 left ... +1 right
+    sc_gain_ramp output_balance;             // IO thread only; the output's own, after the app's
     EqBank eq[2];                            // IO thread only
     uint32_t eq_current = 0;                 // IO thread only; the bank in use
     sc_gain_ramp eq_mix;                     // IO thread only; 0 = the other bank, 1 = the one in use
@@ -48,10 +57,11 @@ struct sc_strip {
     // while it is being written, and the IO thread takes a setting only if
     // the number was even and the same before and after reading it.
     std::atomic<uint32_t> eq_seq{0};
-    std::atomic<uint32_t> eq_mask{0};        // one bit per band that does anything
-    std::atomic<double> eq_preamp{1.0};
-    std::atomic<double> eq_coefficients[SC_EQ_BANDS][5];
+    std::atomic<uint32_t> eq_mask{0};        // one bit per slot that does anything
+    std::atomic<double> eq_preamp[kEqStages];
+    std::atomic<double> eq_coefficients[kEqSlots][5];
     std::atomic<float> target_balance{0.0f}; // control → IO
+    std::atomic<float> target_output_balance{0.0f}; // control → IO
     std::atomic<float> target_gain{1.0f};    // control → IO
     std::atomic<uint64_t> callbacks{0};      // IO → control
     std::atomic<uint64_t> frames{0};
@@ -193,7 +203,7 @@ inline float RunBank(EqBank &bank, uint32_t channel, float sample) SC_REALTIME {
     if (IsNotFinite(result)) {
         // Cannot happen with a stable filter and a clean input. If it ever
         // does, forget what the filter remembers so that it cannot go on.
-        for (uint32_t index = 0; index < SC_EQ_BANDS; ++index) {
+        for (uint32_t index = 0; index < kEqSlots; ++index) {
             z1[index] = 0.0;
             z2[index] = 0.0;
         }
@@ -211,19 +221,22 @@ void AdoptEq(sc_strip *strip, uint32_t fade_frames) SC_REALTIME {
     }
     EqBank &next = strip->eq[1 - strip->eq_current];
     const uint32_t mask = strip->eq_mask.load();
-    const double preamp = strip->eq_preamp.load();
+    double preamp = 1.0;
+    for (uint32_t stage = 0; stage < kEqStages; ++stage) {
+        preamp *= strip->eq_preamp[stage].load();
+    }
     uint32_t count = 0;
-    for (uint32_t band = 0; band < SC_EQ_BANDS; ++band) {
-        if ((mask & (1u << band)) == 0) {
+    for (uint32_t slot = 0; slot < kEqSlots; ++slot) {
+        if ((mask & (1u << slot)) == 0) {
             continue;
         }
-        next.band_of[count] = band;
+        next.band_of[count] = slot;
         EqBand &into = next.bands[count++];
-        into.b0 = strip->eq_coefficients[band][0].load();
-        into.b1 = strip->eq_coefficients[band][1].load();
-        into.b2 = strip->eq_coefficients[band][2].load();
-        into.a1 = strip->eq_coefficients[band][3].load();
-        into.a2 = strip->eq_coefficients[band][4].load();
+        into.b0 = strip->eq_coefficients[slot][0].load();
+        into.b1 = strip->eq_coefficients[slot][1].load();
+        into.b2 = strip->eq_coefficients[slot][2].load();
+        into.a1 = strip->eq_coefficients[slot][3].load();
+        into.a2 = strip->eq_coefficients[slot][4].load();
     }
     if (strip->eq_seq.load() != sequence) {
         return; // rewritten while it was read: take it on the next cycle
@@ -243,7 +256,7 @@ void AdoptEq(sc_strip *strip, uint32_t fade_frames) SC_REALTIME {
     // moved. A band that did change starts close to where it will settle.
     const EqBank &now = strip->eq[strip->eq_current];
     for (uint32_t index = 0; index < count; ++index) {
-        uint32_t from = SC_EQ_BANDS;
+        uint32_t from = kEqSlots;
         if (was_active) {
             for (uint32_t other = 0; other < now.count; ++other) {
                 if (now.band_of[other] == next.band_of[index]) {
@@ -252,8 +265,8 @@ void AdoptEq(sc_strip *strip, uint32_t fade_frames) SC_REALTIME {
             }
         }
         for (uint32_t channel = 0; channel < kEqChannels; ++channel) {
-            next.z1[channel][index] = from < SC_EQ_BANDS ? now.z1[channel][from] : 0.0;
-            next.z2[channel][index] = from < SC_EQ_BANDS ? now.z2[channel][from] : 0.0;
+            next.z1[channel][index] = from < kEqSlots ? now.z1[channel][from] : 0.0;
+            next.z2[channel][index] = from < kEqSlots ? now.z2[channel][from] : 0.0;
         }
     }
     strip->eq_current = 1 - strip->eq_current;
@@ -270,7 +283,7 @@ void ForgetEq(sc_strip *strip) SC_REALTIME {
             continue;
         }
         for (uint32_t channel = 0; channel < kEqChannels; ++channel) {
-            for (uint32_t index = 0; index < SC_EQ_BANDS; ++index) {
+            for (uint32_t index = 0; index < kEqSlots; ++index) {
                 bank.z1[channel][index] = 0.0;
                 bank.z2[channel][index] = 0.0;
             }
@@ -339,7 +352,11 @@ sc_strip *sc_strip_create(double sample_rate) {
     strip->limiter_release = static_cast<float>(std::exp(-1.0 / (sample_rate * kLimiterReleaseSeconds)));
     sc_gain_ramp_init(&strip->ramp, 1.0f);
     sc_gain_ramp_init(&strip->balance, 0.0f);
+    sc_gain_ramp_init(&strip->output_balance, 0.0f);
     sc_gain_ramp_init(&strip->eq_mix, 1.0f);
+    for (auto &preamp : strip->eq_preamp) {
+        preamp.store(1.0);
+    }
     for (auto &band : strip->eq_coefficients) {
         for (auto &value : band) {
             value.store(0.0);
@@ -393,6 +410,10 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
     if (wanted_balance != strip->balance.target) {
         sc_gain_ramp_set_target(&strip->balance, wanted_balance, ramp_frames);
     }
+    const float wanted_output_balance = strip->target_output_balance.load(std::memory_order_relaxed);
+    if (wanted_output_balance != strip->output_balance.target) {
+        sc_gain_ramp_set_target(&strip->output_balance, wanted_output_balance, ramp_frames);
+    }
     if (strip->eq_mix.remaining == 0) {
         AdoptEq(strip, ramp_frames);
     }
@@ -423,10 +444,21 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
                 balance.current = balance.target;
             }
         }
-        // Leaning to one side turns the other side down and nothing up.
-        const bool balanced = out_channels >= 2 && balance.current != 0.0f;
-        const float left = balance.current > 0.0f ? 1.0f - balance.current : 1.0f;
-        const float right = balance.current < 0.0f ? 1.0f + balance.current : 1.0f;
+        sc_gain_ramp &output_balance = strip->output_balance;
+        if (output_balance.remaining > 0) {
+            output_balance.current += output_balance.step;
+            if (--output_balance.remaining == 0) {
+                output_balance.current = output_balance.target;
+            }
+        }
+        // Leaning to one side turns the other side down and nothing up. The
+        // app's own balance and its output's each do that; together they
+        // multiply.
+        const bool balanced = out_channels >= 2 && (balance.current != 0.0f || output_balance.current != 0.0f);
+        const float left = (balance.current > 0.0f ? 1.0f - balance.current : 1.0f)
+            * (output_balance.current > 0.0f ? 1.0f - output_balance.current : 1.0f);
+        const float right = (balance.current < 0.0f ? 1.0f + balance.current : 1.0f)
+            * (output_balance.current < 0.0f ? 1.0f + output_balance.current : 1.0f);
 
         sc_gain_ramp &mix = strip->eq_mix;
         const bool fading = mix.remaining > 0;
@@ -598,25 +630,51 @@ float sc_eq_band_frequency(uint32_t band) {
     return band < SC_EQ_BANDS ? 31.25f * static_cast<float>(1u << band) : 0.0f;
 }
 
-void sc_strip_set_eq(sc_strip *strip, const float gains_db[SC_EQ_BANDS], float preamp_db) {
+namespace {
+
+// One stage's ten bands and preamp, handed to the IO thread together with
+// the other stage's, which stay as they are.
+void SetEqStage(sc_strip *strip, uint32_t stage, const float gains_db[SC_EQ_BANDS], float preamp_db) {
     const uint32_t sequence = strip->eq_seq.load();
     strip->eq_seq.store(sequence + 1); // odd: being written
-    uint32_t mask = 0;
+    const uint32_t first = stage * SC_EQ_BANDS;
+    uint32_t mask = strip->eq_mask.load() & ~(((1u << SC_EQ_BANDS) - 1u) << first);
     for (uint32_t band = 0; band < SC_EQ_BANDS; ++band) {
         EqBand filter;
         if (!BandFilter(band, CleanDecibels(gains_db[band]), strip->sample_rate, filter)) {
             continue;
         }
-        mask |= 1u << band;
-        strip->eq_coefficients[band][0].store(filter.b0);
-        strip->eq_coefficients[band][1].store(filter.b1);
-        strip->eq_coefficients[band][2].store(filter.b2);
-        strip->eq_coefficients[band][3].store(filter.a1);
-        strip->eq_coefficients[band][4].store(filter.a2);
+        const uint32_t slot = first + band;
+        mask |= 1u << slot;
+        strip->eq_coefficients[slot][0].store(filter.b0);
+        strip->eq_coefficients[slot][1].store(filter.b1);
+        strip->eq_coefficients[slot][2].store(filter.b2);
+        strip->eq_coefficients[slot][3].store(filter.a1);
+        strip->eq_coefficients[slot][4].store(filter.a2);
     }
     strip->eq_mask.store(mask);
-    strip->eq_preamp.store(std::pow(10.0, CleanDecibels(preamp_db) / 20.0));
+    strip->eq_preamp[stage].store(std::pow(10.0, CleanDecibels(preamp_db) / 20.0));
     strip->eq_seq.store(sequence + 2);
+}
+
+float CleanBalance(float balance) {
+    if (!(balance == balance)) {
+        return 0.0f;
+    }
+    if (balance > 1.0f) {
+        return 1.0f;
+    }
+    return balance < -1.0f ? -1.0f : balance;
+}
+
+} // namespace
+
+void sc_strip_set_eq(sc_strip *strip, const float gains_db[SC_EQ_BANDS], float preamp_db) {
+    SetEqStage(strip, kEqOwnStage, gains_db, preamp_db);
+}
+
+void sc_strip_set_output_eq(sc_strip *strip, const float gains_db[SC_EQ_BANDS], float preamp_db) {
+    SetEqStage(strip, kEqOutputStage, gains_db, preamp_db);
 }
 
 float sc_eq_response(const float gains_db[SC_EQ_BANDS], float preamp_db,
@@ -645,11 +703,9 @@ float sc_eq_response(const float gains_db[SC_EQ_BANDS], float preamp_db,
 }
 
 void sc_strip_set_balance(sc_strip *strip, float balance) {
-    float clean = balance == balance ? balance : 0.0f;
-    if (clean > 1.0f) {
-        clean = 1.0f;
-    } else if (clean < -1.0f) {
-        clean = -1.0f;
-    }
-    strip->target_balance.store(clean, std::memory_order_relaxed);
+    strip->target_balance.store(CleanBalance(balance), std::memory_order_relaxed);
+}
+
+void sc_strip_set_output_balance(sc_strip *strip, float balance) {
+    strip->target_output_balance.store(CleanBalance(balance), std::memory_order_relaxed);
 }

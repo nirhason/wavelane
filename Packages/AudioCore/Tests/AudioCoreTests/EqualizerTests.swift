@@ -56,8 +56,8 @@ import Testing
         return Float(rms(output[(output.count / 2)...]) / rms(input[(input.count / 2)...]))
     }
 
-    @Test func abiVersionIsFour() {
-        #expect(sc_core_abi_version() == 4)
+    @Test func abiVersionIsFive() {
+        #expect(sc_core_abi_version() == 5)
     }
 
     @Test func theBandsAreTenOctavesFromThirtyOneHertz() {
@@ -331,5 +331,141 @@ import Testing
         sc_strip_set_balance(strip, 1)
         let input = [Float](repeating: 0.5, count: 2400)
         #expect(run(strip, input) == input)
+    }
+
+    // MARK: The output's own equaliser and balance
+
+    /// How much louder a steady tone comes out of this strip than it went in.
+    private func level(_ strip: OpaquePointer, at frequency: Double, amplitude: Float = 0.01) -> Float {
+        let input = sine(frequency, amplitude: amplitude, seconds: 1)
+        let output = run(strip, input)
+        return Float(rms(output[(output.count / 2)...]) / rms(input[(input.count / 2)...]))
+    }
+
+    @Test func aFlatOutputEqualizerIsBitExact() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        sc_strip_set_output_eq(strip, gains([:]), 0)
+        sc_strip_set_output_balance(strip, 0)
+        let input = (0..<4096).map { Float(sin(Double($0) * 0.37)) * 0.8 }
+        #expect(run(strip, input, channels: 2) == input)
+    }
+
+    @Test func theOutputsBandsAreTheSameBands() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let set = gains([4: 6, 8: -9])
+        sc_strip_set_output_eq(strip, set, -3)
+        for frequency in [100.0, 440, 1000, 8000] {
+            let expected = sc_eq_response(set, -3, Self.rate, frequency)
+            #expect(abs(level(strip, at: frequency) - expected) / expected < 0.01, "at \(frequency) Hz")
+        }
+    }
+
+    /// An app's own equaliser, then its output's: each does what it would
+    /// do alone.
+    @Test func theTwoEqualizersMultiply() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let own = gains([0: -3, 4: 6])
+        let outputs = gains([4: 6, 7: 4])
+        sc_strip_set_eq(strip, own, -2)
+        sc_strip_set_output_eq(strip, outputs, 3)
+        for frequency in [100.0, 440, 1000, 4000] {
+            let expected = sc_eq_response(own, -2, Self.rate, frequency)
+                * sc_eq_response(outputs, 3, Self.rate, frequency)
+            #expect(abs(level(strip, at: frequency) - expected) / expected < 0.01, "at \(frequency) Hz")
+        }
+    }
+
+    @Test func settingOneEqualizerKeepsTheOther() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        let outputs = gains([5: 6])
+        sc_strip_set_output_eq(strip, outputs, 0)
+        sc_strip_set_eq(strip, gains([5: 3]), 0)
+        sc_strip_set_eq(strip, gains([:]), 0)
+        let expected = sc_eq_response(outputs, 0, Self.rate, 1000)
+        #expect(abs(level(strip, at: 1000) - expected) / expected < 0.01)
+
+        sc_strip_set_eq(strip, gains([5: 3]), 0)
+        sc_strip_set_output_eq(strip, gains([:]), 0)
+        let own = sc_eq_response(gains([5: 3]), 0, Self.rate, 1000)
+        #expect(abs(level(strip, at: 1000) - own) / own < 0.01)
+    }
+
+    /// Moving a band of the output's equaliser must not make a boosted
+    /// bass band of the app's own start again from nothing.
+    @Test func changingTheOutputsEqualizerDoesNotDisturbTheAppsOwn() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        sc_strip_set_eq(strip, gains([0: 12]), 0)
+        let tone = Array(sine(31.25, amplitude: 0.05, seconds: 1)[0..<(30 * 1536)])
+        let steady = run(strip, tone)
+        let before = rms(steady[(steady.count - 3072)...])
+        for step in 1...6 {
+            sc_strip_set_output_eq(strip, gains([5: Float(step)]), 0)
+            let output = run(strip, Array(tone[0..<3072]))
+            #expect(abs(rms(output[...]) / before - 1) < 0.01, "after change \(step): \(rms(output[...]) / before)")
+        }
+    }
+
+    @Test func bothEqualizersBoostedStayUnderTheCeiling() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        sc_strip_set_eq(strip, gains([5: 12]), 12)
+        sc_strip_set_output_eq(strip, gains([5: 12]), 12)
+        let output = run(strip, sine(1000, amplitude: 0.9, seconds: 0.5))
+        #expect(output.allSatisfy { $0.isFinite })
+        #expect(peak(output[...]) <= SC_LIMITER_CEILING + 1e-6)
+    }
+
+    @Test func nonsenseOutputSettingsAreHeldInRange() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        sc_strip_set_output_eq(strip, gains([5: .infinity, 2: .nan]), .nan)
+        sc_strip_set_output_balance(strip, .nan)
+        let output = run(strip, sine(1000, amplitude: 0.01, seconds: 0.5))
+        #expect(output.allSatisfy { $0.isFinite })
+        let expected = Float(pow(10, Double(SC_EQ_MAX_DB) / 20))
+        #expect(abs(level(strip, at: 1000) - expected) / expected < 0.01)
+    }
+
+    /// Each balance turns its other side down; together they multiply.
+    @Test func theTwoBalancesMultiply() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        sc_strip_set_balance(strip, 0.5)
+        sc_strip_set_output_balance(strip, 0.5)
+        var output = run(strip, stereo(0.4, 0.4, frames: 2400), channels: 2)
+        #expect(abs(output[output.count - 2] - 0.1) < 1e-6)
+        #expect(output[output.count - 1] == 0.4)
+
+        sc_strip_set_balance(strip, -0.5)
+        output = run(strip, stereo(0.4, 0.4, frames: 2400), channels: 2)
+        #expect(abs(output[output.count - 2] - 0.2) < 1e-6)
+        #expect(abs(output[output.count - 1] - 0.2) < 1e-6)
+    }
+
+    @Test func theOutputsBalanceAloneTurnsDownTheOtherSideOnly() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        sc_strip_set_output_balance(strip, -1)
+        let output = run(strip, stereo(0.5, 0.5, frames: 2400), channels: 2)
+        #expect(output[output.count - 2] == 0.5)
+        #expect(output[output.count - 1] == 0)
+    }
+
+    @Test func theOutputsBalanceMovesWithoutAClick() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        _ = run(strip, stereo(0.5, 0.5, frames: 64), channels: 2)
+        sc_strip_set_output_balance(strip, 1)
+        let output = run(strip, stereo(0.5, 0.5, frames: 960), channels: 2)
+        let left = stride(from: 0, to: output.count, by: 2).map { output[$0] }
+        #expect(left[0] > 0.49)
+        #expect(left.last == 0)
+        let largestStep = zip(left, left.dropFirst()).map { abs($0 - $1) }.max() ?? 1
+        #expect(largestStep < 0.5 / 400)
     }
 }

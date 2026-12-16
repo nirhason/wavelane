@@ -1,6 +1,6 @@
 #include "AudioCore/sc_core.h"
 
-uint32_t sc_core_abi_version(void) { return 4; }
+uint32_t sc_core_abi_version(void) { return 5; }
 
 void sc_gain_ramp_init(sc_gain_ramp *ramp, float initial_gain) {
     ramp->current = initial_gain;
