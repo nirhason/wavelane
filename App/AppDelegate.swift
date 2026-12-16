@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hud = VolumeHUD()
     private var permissionTimer: Timer?
     private var observers: [NSObjectProtocol] = []
+    private var launchGuard: LaunchGuard?
     #if DEBUG
     private var debugRemote: DebugRemote?
     #endif
@@ -29,7 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Development aid: the panel over made-up apps. Nothing in this mode
         // touches the audio system, the saved settings or the media keys.
         if CommandLine.arguments.contains("--sample-data") {
-            let model = MixerModel(backend: SampleEngine().backend)
+            let sample = SampleEngine(safeMode: CommandLine.arguments.contains("--safe-mode"))
+            let model = MixerModel(backend: sample.backend)
             if let flag = CommandLine.arguments.firstIndex(of: "--render-panel"), CommandLine.arguments.count > flag + 1 {
                 self.model = model
                 PanelRenderer.run(model: model, folder: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
@@ -44,7 +46,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
 
-        let engine = Engine.live()
+        // Two launches in a row that did not get as far as running properly,
+        // or the Option key held down now: start without touching any sound.
+        let launchGuard = LaunchGuard(directory: Engine.supportDirectory)
+        let failedBefore = launchGuard.begin()
+        let safeMode = failedBefore || NSEvent.modifierFlags.contains(.option)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(Int(LaunchGuard.healthyAfter.components.seconds))) {
+            launchGuard.markHealthy()
+        }
+        self.launchGuard = launchGuard
+
+        let engine = Engine.live(safeMode: safeMode)
         let model = MixerModel(engine: engine)
         let controller = StatusItemController(model: model)
         self.engine = engine
@@ -64,6 +76,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showDevelopmentAids(controller: controller)
         debugRemote = DebugRemote(model: model, controller: controller)
         #endif
+    }
+
+    /// Quitting on purpose is not a failed launch, however soon it comes.
+    func applicationWillTerminate(_ notification: Notification) {
+        launchGuard?.markHealthy()
     }
 
     #if DEBUG

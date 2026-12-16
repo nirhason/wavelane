@@ -15,6 +15,7 @@ import SwiftUI
 ///     exclude <app id> <0|1>
 ///     pin <app id> <0|1>
 ///     hide <app id> <0|1>
+///     leave-safe-mode
 ///     render <folder>             draw the panel as it is now, and write
 ///                                 the rows and meters beside it as text
 ///
@@ -53,6 +54,7 @@ final class DebugRemote {
         case "exclude": model.send(.setAppExcluded(id, on))
         case "pin": model.send(.setAppPinned(id, on))
         case "hide": model.send(.setAppHidden(id, on))
+        case "leave-safe-mode": model.send(.leaveSafeMode)
         case "render": render(into: URL(fileURLWithPath: line.dropFirst("render ".count).description))
         default: break
         }
@@ -75,6 +77,7 @@ final class DebugRemote {
             "permission: \(snapshot.capturePermission)",
             "output: \(model.device(snapshot.output.deviceUID)?.name ?? "none") level \(snapshot.output.level) muted \(snapshot.output.muted) control \(snapshot.output.control) software volume \(snapshot.softwareVolumeStatus)",
             "panel open: \(controller.panelFrame != nil)",
+            "safe mode: \(snapshot.safeMode)",
         ]
         for app in snapshot.apps {
             let meter = model.meters.reading(app.id)

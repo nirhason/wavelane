@@ -18,6 +18,7 @@ struct MixerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
+                if snapshot.safeMode { safeModeNotice }
                 EndpointRow(
                     title: "Output", isInput: false,
                     devices: model.outputDevices, selected: model.device(snapshot.output.deviceUID),
@@ -136,6 +137,17 @@ struct MixerView: View {
     }
 
     // MARK: Notices
+
+    /// Safe Mode says what happened, what it means for the sound, and how
+    /// to end it.
+    private var safeModeNotice: some View {
+        NoticeRow(
+            text: "Safe Mode: Wavelane did not start properly twice in a row, so it is not changing any sound right now.",
+            action: "Turn Back On"
+        ) {
+            model.send(.leaveSafeMode)
+        }
+    }
 
     /// Why software volume is not working, with the one thing to do about it.
     @ViewBuilder private var outputNotice: some View {

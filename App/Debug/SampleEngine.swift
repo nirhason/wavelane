@@ -12,7 +12,7 @@ final class SampleEngine: @unchecked Sendable {
     private var listeners: [AsyncStream<EngineSnapshot>.Continuation] = []
     private let started = Date()
 
-    init() {
+    init(safeMode: Bool = false) {
         let devices = [
             DeviceInfo(uid: "speakers", name: "Mac mini Speakers", transport: .builtIn, outputChannels: 2, inputChannels: 0,
                        sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true),
@@ -50,7 +50,8 @@ final class SampleEngine: @unchecked Sendable {
                 app("com.apple.VoiceMemos", "Voice Memos", controllable: false),
                 app("com.apple.iCal", "Calendar", hidden: true, playing: false),
                 app("com.apple.mail", "Mail", volume: 0.3, hidden: true, status: .running),
-            ]
+            ],
+            safeMode: safeMode
         )
     }
 
@@ -105,6 +106,7 @@ final class SampleEngine: @unchecked Sendable {
                 change(id) { $0.exclusion = excluded ? .user : nil }
             case let .setAppOutput(id, uid): change(id) { $0.outputDeviceUID = uid }
             case let .retryApp(id): change(id) { $0.status = .running }
+            case .leaveSafeMode: snapshot.safeMode = false
             case .requestCapturePermission, .retrySoftwareVolume, .setPanelOpen, .systemWillSleep, .systemDidWake:
                 break
             }

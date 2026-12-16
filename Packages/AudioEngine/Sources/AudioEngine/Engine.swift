@@ -35,11 +35,14 @@ public struct EngineSnapshot: Sendable, Equatable {
     public var superVolumeKeysEnabled: Bool
     /// The apps that have a row, by name.
     public var apps: [AppState]
+    /// True after two launches in a row that failed: no sound is touched
+    /// until the user says so.
+    public var safeMode: Bool
 
     public init(
         devices: [DeviceInfo], output: EndpointState, input: EndpointState, systemOutputUID: DeviceUID?,
         capturePermission: CapturePermission, softwareVolumeStatus: SessionStatus, superVolumeKeysEnabled: Bool,
-        apps: [AppState] = []
+        apps: [AppState] = [], safeMode: Bool = false
     ) {
         self.devices = devices
         self.output = output
@@ -49,6 +52,7 @@ public struct EngineSnapshot: Sendable, Equatable {
         self.softwareVolumeStatus = softwareVolumeStatus
         self.superVolumeKeysEnabled = superVolumeKeysEnabled
         self.apps = apps
+        self.safeMode = safeMode
     }
 }
 
@@ -78,6 +82,8 @@ public enum EngineCommand: Sendable, Equatable {
     case retryApp(String)
     /// The mixer panel opened or closed. Level meters run only while it is open.
     case setPanelOpen(Bool)
+    /// Start touching sound again after a start in Safe Mode.
+    case leaveSafeMode
     case systemWillSleep
     case systemDidWake
 }
@@ -141,6 +147,7 @@ public actor Engine {
     private var plan: [SessionSpec] = []
     private var asleep = false
     private var started = false
+    private var safeMode: Bool
     private var pendingEvents: [HALEvent] = []
     private var debounceTask: Task<Void, Never>?
     private var tasks: [Task<Void, Never>] = []
@@ -154,8 +161,9 @@ public actor Engine {
         debounce: Duration = .milliseconds(200),
         watchdogInterval: Duration? = .milliseconds(500),
         permissionProbe: @escaping @Sendable (_ keepOwnOutputAudible: Bool) async -> CapturePermission? = { _ in nil },
-        ownPID: Int32 = getpid()
+        ownPID: Int32 = getpid(), safeMode: Bool = false
     ) {
+        self.safeMode = safeMode
         self.hal = hal
         self.ownPID = ownPID
         builder = sessions
@@ -170,17 +178,20 @@ public actor Engine {
     }
 
     /// The engine on the real system, storing its config in Application Support.
-    public static func live() -> Engine {
+    public static func live(safeMode: Bool = false) -> Engine {
+        Engine(
+            hal: SystemHAL(), sessions: SystemSessionBuilder(), store: ConfigStore(directory: supportDirectory),
+            permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) },
+            safeMode: safeMode
+        )
+    }
+
+    /// Where the app keeps its settings.
+    public static var supportDirectory: URL {
         let fileManager = FileManager.default
         let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.temporaryDirectory
-        let directory = support.appendingPathComponent(
-            Bundle.main.bundleIdentifier ?? "dev.wavelane.app", isDirectory: true
-        )
-        return Engine(
-            hal: SystemHAL(), sessions: SystemSessionBuilder(), store: ConfigStore(directory: directory),
-            permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) }
-        )
+        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.wavelane.app", isDirectory: true)
     }
 
     /// ABI version of the linked realtime core, for diagnostics.
@@ -197,6 +208,7 @@ public actor Engine {
         await exclusive {
             self.config = self.store.load()
             self.refreshHAL()
+            if self.safeMode { Log.engine.error("starting in Safe Mode: no sound is touched") }
             Log.engine.notice("started: core ABI \(sc_core_abi_version()), \(self.halState.devices.count) devices, output \(self.halState.defaultOutput.map { Log.tag($0) } ?? "none", privacy: .public)")
             await self.replan()
             await self.publish()
@@ -366,6 +378,12 @@ public actor Engine {
             guard open != panelOpen else { break }
             panelOpen = open
             await replan()
+        case .leaveSafeMode:
+            guard safeMode else { break }
+            Log.engine.notice("leaving Safe Mode")
+            safeMode = false
+            refreshHAL()
+            await replan()
         case .systemWillSleep:
             Log.engine.notice("sleep: stopping sessions")
             asleep = true
@@ -503,6 +521,13 @@ public actor Engine {
 
     private func replan() async {
         guard !asleep else { return }
+        // Safe Mode: whatever the settings say, no sound is touched.
+        guard !safeMode else {
+            needsPermission = false
+            plan = []
+            await reconciler.reconcile([])
+            return
+        }
         let wanted = GraphPlanner.wants(config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID)
         needsPermission = !wanted.isEmpty && permission != .granted
         // The answer has to be known before a session that mutes other apps
@@ -567,7 +592,8 @@ public actor Engine {
             softwareVolumeStatus: status, superVolumeKeysEnabled: config.superVolumeKeysEnabled,
             apps: AppLister.rows(
                 groups: groups, config: config, seenPlaying: seenPlaying, snapshot: halState, statuses: appStatuses
-            )
+            ),
+            safeMode: safeMode
         )
     }
 
