@@ -24,12 +24,24 @@ import Testing
         #expect(shortcuts.action(for: .down, [.option, .shift]) == .volumeDown(fine: true))
     }
 
+    @Test func thePlayingAppAndThePanelHaveShortcutsOfTheirOwn() {
+        let shortcuts = Shortcuts()
+        #expect(shortcuts.action(for: .up, .control) == .playingApp(.up))
+        #expect(shortcuts.action(for: .down, .control) == .playingApp(.down))
+        #expect(shortcuts.action(for: .mute, .control) == .playingApp(.mute))
+        #expect(shortcuts.action(for: .mute, .option) == .togglePanel)
+        // No two start out on the same keys, and the settings list them all.
+        let all = ShortcutAction.allCases
+        #expect(Set(all.map(\.standard)).count == all.count)
+        #expect(Set(ShortcutAction.volume + ShortcutAction.playingApp + [.togglePanel]) == Set(all))
+    }
+
     /// Whatever else is held down, a volume key does what it always does.
     @Test func aVolumeKeyThatIsNoShortcutChangesTheVolume() {
         let shortcuts = Shortcuts()
         #expect(shortcuts.action(for: .up, []) == .volumeUp(fine: false))
         #expect(shortcuts.action(for: .down, .shift) == .volumeDown(fine: false))
-        #expect(shortcuts.action(for: .mute, .option) == .mute)
+        #expect(shortcuts.action(for: .mute, .shift) == .mute)
     }
 
     @Test func aChangedOneIsThereAfterAnotherLaunchAndCanGoBack() throws {
@@ -84,14 +96,14 @@ import Testing
         #expect(shortcuts.volumeKeyPressed(.up, []))
         #expect(shortcuts.problem?.what == .volumeKeyAlone)
         #expect(shortcuts.recording == .nextTarget)
-        #expect(shortcuts.volumeKeyPressed(.up, .control))
-        #expect(shortcuts[.nextTarget] == KeyShortcut(key: .volume(.up), modifiers: .control))
+        #expect(shortcuts.volumeKeyPressed(.up, [.control, .shift]))
+        #expect(shortcuts[.nextTarget] == KeyShortcut(key: .volume(.up), modifiers: [.control, .shift]))
         #expect(shortcuts.recording == nil)
         #expect(shortcuts.problem == nil)
 
         shortcuts.record(.nextTarget)
         shortcuts.keyPressed(53, [])
-        #expect(shortcuts[.nextTarget]?.modifiers == .control)
+        #expect(shortcuts[.nextTarget]?.modifiers == [.control, .shift])
         shortcuts.record(.nextTarget)
         shortcuts.keyPressed(51, [])
         #expect(shortcuts[.nextTarget] == nil)

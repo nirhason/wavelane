@@ -26,6 +26,9 @@ final class StatusItemController {
 
     var onShowSettings: () -> Void = {}
 
+    /// The settings, at the page of devices.
+    var onShowDevices: () -> Void = {}
+
     init(model: MixerModel) {
         self.model = model
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -127,6 +130,10 @@ final class StatusItemController {
             onShowSettings: { [weak self] in
                 self?.closePanel()
                 self?.onShowSettings()
+            },
+            onShowDevices: { [weak self] in
+                self?.closePanel()
+                self?.onShowDevices()
             },
             onSaveProfile: { [weak self] in self?.saveProfile() },
             onGlass: true

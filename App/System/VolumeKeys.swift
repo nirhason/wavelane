@@ -35,6 +35,12 @@ final class VolumeKeys {
         didSet { if staysWithLast { store() } }
     }
 
+    /// The app that a shortcut of its own is turning up or down, for as long
+    /// as the display shows it. The keys alone are not put on it.
+    private(set) var passing: String?
+    /// The apps that are playing, the one that started last at the end.
+    @ObservationIgnored private(set) var playing: [String] = []
+
     @ObservationIgnored private let defaults: UserDefaults?
     private static let staysKey = "volumeKeysStayWithLast"
     private static let chosenKey = "volumeKeysTarget"
@@ -49,10 +55,43 @@ final class VolumeKeys {
         }
     }
 
-    func choose(_ target: VolumeKeyTarget) { chosen = target }
+    func choose(_ target: VolumeKeyTarget) {
+        passing = nil
+        chosen = target
+    }
+
+    func notePlaying(_ apps: [AppState]) {
+        let now = apps.filter(\.isPlaying).map(\.id)
+        playing = playing.filter(now.contains) + now.filter { !playing.contains($0) }
+    }
+
+    /// Turns the display to the app that is playing. False if there is none
+    /// to turn it to. The app stays the same while the display is there, so
+    /// that a second press never lands on another one.
+    func passToPlayingApp(in snapshot: EngineSnapshot, inFront: String?) -> Bool {
+        if let passing, Self.canControl(.app(passing), in: snapshot) { return true }
+        passing = Self.playingApp(in: snapshot, startedLast: playing, inFront: inFront)
+        return passing != nil
+    }
+
+    func endPassing() { passing = nil }
+
+    /// The app in front if it is playing; or else the one that started last;
+    /// or, in silence, the app in front.
+    nonisolated static func playingApp(
+        in snapshot: EngineSnapshot, startedLast: [String], inFront: String?
+    ) -> String? {
+        let possible = startedLast.filter { id in
+            canControl(.app(id), in: snapshot) && !snapshot.apps.contains { $0.id == id && $0.hidden }
+        }
+        if let inFront, possible.contains(inFront) { return inFront }
+        if let last = possible.last { return last }
+        return inFront.flatMap { canControl(.app($0), in: snapshot) ? $0 : nil }
+    }
 
     /// The display went away.
     func displayClosed() {
+        passing = nil
         if !staysWithLast { chosen = .mainOutput }
     }
 
@@ -62,7 +101,8 @@ final class VolumeKeys {
 
     /// What the keys control now: the choice, while it can be controlled.
     func target(in snapshot: EngineSnapshot) -> VolumeKeyTarget {
-        Self.canControl(chosen, in: snapshot) ? chosen : .mainOutput
+        if let passing, Self.canControl(.app(passing), in: snapshot) { return .app(passing) }
+        return Self.canControl(chosen, in: snapshot) ? chosen : .mainOutput
     }
 }
 

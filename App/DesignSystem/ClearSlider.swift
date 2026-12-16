@@ -18,6 +18,8 @@ struct TrackSlider<Content: View>: View {
     var step = 0.02
     /// Where a double-click puts the slider; nil where it does nothing.
     var resetPosition: Double?
+    /// A place that one stretch of scrolling does not go past.
+    var scrollDetent: Double?
     /// True when a change begins, false when it is over (the mouse was let
     /// go, or a key press has been applied).
     var onEditingChanged: (Bool) -> Void = { _ in }
@@ -29,6 +31,7 @@ struct TrackSlider<Content: View>: View {
     /// From the second press of a double-click until it is let go: the
     /// slider is where it was reset to, not under the pointer.
     @State private var wasReset = false
+    @State private var scrolling = ScrollSession()
     @FocusState private var focused: Bool
     @Environment(\.isEnabled) private var isEnabled
 
@@ -39,7 +42,11 @@ struct TrackSlider<Content: View>: View {
                 .contentShape(.rect)
                 .gesture(drag(in: geometry.size), isEnabled: isEnabled)
         }
-        .onHover { hovering = $0 }
+        .onHover { inside in
+            hovering = inside
+            if inside { listenToScrolling() } else { ScrollAdjust.shared.left(ObjectIdentifier(scrolling)) }
+        }
+        .onDisappear { ScrollAdjust.shared.left(ObjectIdentifier(scrolling)) }
         .focusable(isEnabled)
         .focused($focused)
         .focusEffectDisabled()
@@ -60,6 +67,16 @@ struct TrackSlider<Content: View>: View {
             case .decrement: nudge(-step * 2.5)
             @unknown default: break
             }
+        }
+    }
+
+    private func listenToScrolling() {
+        ScrollAdjust.shared.entered(ObjectIdentifier(scrolling)) { amount in
+            guard isEnabled, !dragging else { return }
+            position = scrolling.scroll(
+                amount, from: position, detent: scrollDetent,
+                onBegin: { onEditingChanged(true) }, onEnd: { onEditingChanged(false) }
+            )
         }
     }
 
@@ -153,7 +170,7 @@ struct ClearSlider: View {
     var body: some View {
         TrackSlider(
             label: label, valueText: valueText, position: $position, inset: thumb / 2,
-            resetPosition: resetPosition, onEditingChanged: onEditingChanged
+            resetPosition: resetPosition, scrollDetent: boostFrom, onEditingChanged: onEditingChanged
         ) { interaction, size in
             let travel = max(0, size.width - thumb)
             let x = thumb / 2 + travel * position

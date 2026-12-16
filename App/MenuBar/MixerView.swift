@@ -10,6 +10,8 @@ struct MixerView: View {
     var onHeightChange: (CGFloat) -> Void = { _ in }
     var onShowPermissions: () -> Void = {}
     var onShowSettings: () -> Void = {}
+    /// The settings where devices are hidden and shown.
+    var onShowDevices: () -> Void = {}
     /// Asks for a name and saves what the apps sound like now under it.
     var onSaveProfile: () -> Void = {}
     /// What "Add Application" lists instead of this Mac's apps; for pictures.
@@ -64,10 +66,11 @@ struct MixerView: View {
                 if snapshot.safeMode { safeModeNotice }
                 EndpointRow(
                     title: "Output", isInput: false,
-                    devices: model.outputDevices, selected: model.device(snapshot.output.deviceUID),
+                    devices: model.outputDevices(keeping: snapshot.output.deviceUID), selected: model.device(snapshot.output.deviceUID),
                     state: snapshot.output,
                     meter: { [meters] in meters.reading(MeterBoard.outputKey) },
                     onSelect: { model.send(.selectDevice($0, role: .output)) },
+                    onChooseDevices: onShowDevices,
                     // Sent with the output they were meant for: see `setOutputTone`.
                     onLevel: { [output = snapshot.output.deviceUID] level, final in
                         sendLevel(.setOutputLevel(level, of: output), key: "output", final: final)
@@ -95,17 +98,19 @@ struct MixerView: View {
                 outputNotice
                 EndpointRow(
                     title: "Input", isInput: true,
-                    devices: model.inputDevices, selected: model.device(snapshot.input.deviceUID),
+                    devices: model.inputDevices(keeping: snapshot.input.deviceUID), selected: model.device(snapshot.input.deviceUID),
                     state: snapshot.input,
                     onSelect: { model.send(.selectDevice($0, role: .input)) },
+                    onChooseDevices: onShowDevices,
                     onLevel: { level, final in sendLevel(.setInputLevel(level), key: "input", final: final) },
                     onMute: { model.send(.setInputMuted($0)) }
                 )
                 EndpointRow(
                     title: "Sound Effects", isInput: false,
-                    devices: model.outputDevices, selected: model.device(snapshot.systemOutputUID),
+                    devices: model.outputDevices(keeping: snapshot.systemOutputUID), selected: model.device(snapshot.systemOutputUID),
                     state: model.alertVolume.state,
                     onSelect: { model.send(.selectDevice($0, role: .systemOutput)) },
+                    onChooseDevices: onShowDevices,
                     onLevel: { model.alertVolume.set($0, final: $1) },
                     onMute: { model.alertVolume.setMuted($0) }
                 )

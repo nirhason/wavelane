@@ -282,6 +282,19 @@ final class VolumeHUD {
     func press(_ action: MediaKeyAction) {
         guard let model else { return }
         var now = model.snapshot
+        var action = action
+        if case let .playingApp(key) = action {
+            if openedByKeys { setChoosing(false) }
+            let inFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            guard model.volumeKeys.passToPlayingApp(in: now, inFront: inFront) else { return show() }
+            action = switch key {
+            case .up: .volumeUp(fine: false)
+            case .down: .volumeDown(fine: false)
+            case .mute: .mute
+            }
+        } else {
+            model.volumeKeys.endPassing()
+        }
         let target = model.volumeKeys.target(in: now)
         if action == .nextTarget || action == .previousTarget {
             model.volumeKeys.choose(VolumeKeys.target(action == .nextTarget ? 1 : -1, after: target, in: now))

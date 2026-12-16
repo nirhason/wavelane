@@ -11,6 +11,8 @@ struct EndpointRow: View {
     let state: EndpointState?
     var meter: () -> MeterReading = { .silent }
     let onSelect: (DeviceUID) -> Void
+    /// Where to choose which devices this list offers.
+    var onChooseDevices: () -> Void = {}
     var onLevel: (Float, _ final: Bool) -> Void = { _, _ in }
     var onMute: (Bool) -> Void = { _ in }
     /// The output's own equaliser and balance; nil where there is none to
@@ -90,6 +92,8 @@ struct EndpointRow: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
+            Divider()
+            Button("Edit This List…", action: onChooseDevices)
         } label: {
             HStack(spacing: 4) {
                 Text(selected?.name ?? "No device")

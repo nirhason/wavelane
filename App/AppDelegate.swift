@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
             self.settings = settings
             controller.onShowSettings = { settings.show() }
+            controller.onShowDevices = { settings.show(.outputs) }
             hud.follow(model)
             startHotKeys(model: model)
             // `--show-settings <page>`
@@ -119,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         self.settings = settings
         controller.onShowSettings = { settings.show() }
+        controller.onShowDevices = { settings.show(.outputs) }
         onboarding.showIfFirstLaunch()
         // The first look takes macOS a sixth of a second: not when the panel
         // opens, which must be at once.
@@ -214,14 +216,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startMediaKeys(model: MixerModel) {
         hud.follow(model)
-        let hud = self.hud
         let tap = MediaKeyTap(
             action: { [weak model] key, modifiers in
                 guard let shortcuts = model?.shortcuts, !shortcuts.volumeKeyPressed(key, modifiers) else { return nil }
                 return shortcuts.action(for: key, modifiers)
             },
             shouldIntercept: { [weak model] action in model.map { Self.takes(action, $0) } ?? false },
-            handle: { hud.press($0) }
+            handle: { [weak self] in self?.perform($0) }
         )
         startHotKeys(model: model)
         mediaKeys = tap
@@ -236,13 +237,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Shortcuts that the user put on ordinary keys.
     private func startHotKeys(model: MixerModel) {
-        let hotKeys = HotKeys { [weak model, hud] action in
+        let hotKeys = HotKeys { [weak self, weak model] action in
             guard let model, Self.takes(action.mediaAction, model) else { return }
-            hud.press(action.mediaAction)
+            self?.perform(action.mediaAction)
         }
         self.hotKeys = hotKeys
         model.shortcuts.onChange = { hotKeys.set($0) }
         model.shortcuts.apply()
+    }
+
+    private func perform(_ action: MediaKeyAction) {
+        if action == .togglePanel { statusItemController?.togglePanel() } else { hud.press(action) }
     }
 
     private static func takes(_ action: MediaKeyAction, _ model: MixerModel) -> Bool {

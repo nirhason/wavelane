@@ -4,6 +4,11 @@ import Observation
 /// What a shortcut can do.
 enum ShortcutAction: String, CaseIterable, Codable {
     case nextTarget, previousTarget, volumeUpFine, volumeDownFine
+    case appVolumeUp, appVolumeDown, appMute, togglePanel
+
+    /// How the settings group them.
+    static let volume: [ShortcutAction] = [.nextTarget, .previousTarget, .volumeUpFine, .volumeDownFine]
+    static let playingApp: [ShortcutAction] = [.appVolumeUp, .appVolumeDown, .appMute]
 
     var title: String {
         switch self {
@@ -11,6 +16,10 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .previousTarget: "Previous output or app"
         case .volumeUpFine: "Volume up, small step"
         case .volumeDownFine: "Volume down, small step"
+        case .appVolumeUp: "Playing app: volume up"
+        case .appVolumeDown: "Playing app: volume down"
+        case .appMute: "Playing app: mute"
+        case .togglePanel: "Open or close the panel"
         }
     }
 
@@ -20,6 +29,10 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .previousTarget: KeyShortcut(key: .volume(.down), modifiers: .option)
         case .volumeUpFine: KeyShortcut(key: .volume(.up), modifiers: [.option, .shift])
         case .volumeDownFine: KeyShortcut(key: .volume(.down), modifiers: [.option, .shift])
+        case .appVolumeUp: KeyShortcut(key: .volume(.up), modifiers: .control)
+        case .appVolumeDown: KeyShortcut(key: .volume(.down), modifiers: .control)
+        case .appMute: KeyShortcut(key: .volume(.mute), modifiers: .control)
+        case .togglePanel: KeyShortcut(key: .volume(.mute), modifiers: .option)
         }
     }
 
@@ -29,11 +42,20 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .previousTarget: .previousTarget
         case .volumeUpFine: .volumeUp(fine: true)
         case .volumeDownFine: .volumeDown(fine: true)
+        case .appVolumeUp: .playingApp(.up)
+        case .appVolumeDown: .playingApp(.down)
+        case .appMute: .playingApp(.mute)
+        case .togglePanel: .togglePanel
         }
     }
 
     /// Goes on while the keys are held down.
-    var repeats: Bool { self == .volumeUpFine || self == .volumeDownFine }
+    var repeats: Bool {
+        switch self {
+        case .volumeUpFine, .volumeDownFine, .appVolumeUp, .appVolumeDown: true
+        case .nextTarget, .previousTarget, .appMute, .togglePanel: false
+        }
+    }
 }
 
 /// The user's shortcuts, kept in the app's preferences, and the recording of

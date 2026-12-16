@@ -51,6 +51,7 @@ final class MixerModel {
     let volumeKeys: VolumeKeys
     let shortcuts: Shortcuts
     let alertVolume: AlertVolume
+    let hiddenDevices: HiddenDevices
 
     /// The snapshot as the engine gave it; see `AppPresentation`.
     @ObservationIgnored private var engineSnapshot: EngineSnapshot?
@@ -60,20 +61,23 @@ final class MixerModel {
         self.init(
             backend: MixerBackend(engine: engine), runningApps: RunningApps(), presets: SavedPresets(defaults: .standard),
             volumeKeys: VolumeKeys(defaults: .standard), shortcuts: Shortcuts(defaults: .standard),
-            alertVolume: AlertVolume(store: .system, defaults: .standard)
+            alertVolume: AlertVolume(store: .system, defaults: .standard),
+            hiddenDevices: HiddenDevices(defaults: .standard)
         )
     }
 
     /// Without `runningApps`, an app is open when the engine says so.
     init(
         backend: MixerBackend, runningApps: RunningApps? = nil, presets: SavedPresets? = nil,
-        volumeKeys: VolumeKeys? = nil, shortcuts: Shortcuts? = nil, alertVolume: AlertVolume? = nil
+        volumeKeys: VolumeKeys? = nil, shortcuts: Shortcuts? = nil, alertVolume: AlertVolume? = nil,
+        hiddenDevices: HiddenDevices? = nil
     ) {
         self.runningApps = runningApps
         self.presets = presets ?? SavedPresets()
         self.volumeKeys = volumeKeys ?? VolumeKeys()
         self.shortcuts = shortcuts ?? Shortcuts()
         self.alertVolume = alertVolume ?? AlertVolume(store: .inMemory(0.4))
+        self.hiddenDevices = hiddenDevices ?? HiddenDevices()
         meters = MeterModel(source: backend.meters)
         // One consumer, so commands reach the engine in the order they were sent.
         let (stream, continuation) = AsyncStream.makeStream(of: Request.self)
@@ -92,11 +96,17 @@ final class MixerModel {
             }
         }
         runningApps?.onChange = { [weak self] in self?.present() }
+        self.hiddenDevices.onChange = { [weak self] in self?.present() }
     }
 
     private func present() {
         guard var shown = engineSnapshot else { return }
         shown.apps = AppPresentation.rows(shown.apps, running: runningApps?.identifiers ?? [], name: AppNames.installed)
+        // Not among what the volume keys can be put on either.
+        shown.outputVolumes.removeAll { volume in
+            volume.deviceUID.map { $0 != shown.output.deviceUID && hiddenDevices.contains($0) } ?? false
+        }
+        volumeKeys.notePlaying(shown.apps)
         guard shown != snapshot else { return }
         snapshot = shown
         onSnapshot?(shown)
@@ -138,8 +148,14 @@ final class MixerModel {
         throttled.removeAll()
     }
 
-    var outputDevices: [DeviceInfo] { snapshot.devices.filter { $0.outputChannels > 0 } }
-    var inputDevices: [DeviceInfo] { snapshot.devices.filter { $0.inputChannels > 0 } }
+    /// The outputs to offer where `used` is the one chosen now.
+    func outputDevices(keeping used: DeviceUID?) -> [DeviceInfo] {
+        hiddenDevices.offered(snapshot.devices.filter { $0.outputChannels > 0 }, keeping: used)
+    }
+
+    func inputDevices(keeping used: DeviceUID?) -> [DeviceInfo] {
+        hiddenDevices.offered(snapshot.devices.filter { $0.inputChannels > 0 }, keeping: used)
+    }
 
     func device(_ uid: DeviceUID?) -> DeviceInfo? {
         guard let uid else { return nil }

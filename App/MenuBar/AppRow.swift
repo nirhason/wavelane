@@ -19,7 +19,7 @@ struct AppRow: View {
     private var isBoosted: Bool { volume > 1 }
     private var note: AppRowNote? { AppRowNote(app) }
     private var isDimmed: Bool { app.muted || note != nil || !app.isPresent }
-    private var outputs: AppOutputChoices { AppOutputChoices(app: app, devices: model.snapshot.devices) }
+    private var outputs: AppOutputChoices { AppOutputChoices(app: app, devices: model.outputDevices(keeping: app.outputDeviceUID)) }
 
     var body: some View {
         HStack(spacing: 8) {

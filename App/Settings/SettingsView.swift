@@ -9,8 +9,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: "General"
-        case .outputs: "Outputs"
-        case .shortcuts: "Volume Keys"
+        case .outputs: "Devices"
+        case .shortcuts: "Keyboard"
         case .presets: "Presets"
         case .about: "About"
         }
@@ -166,9 +166,26 @@ private struct OutputsPage: View {
                         Spacer()
                         Button("Add") { send(list.adding(item.uid)) }
                             .accessibilityLabel("Add \(item.name) to the preferred outputs")
+                            .help("Add to the preferred outputs")
+                        VisibilityButton(name: item.name, uid: item.uid, hidden: model.hiddenDevices)
                     }
                 }
             }
+        }
+        Section {
+            ForEach(model.snapshot.devices.filter { $0.isAlive && $0.inputChannels > 0 }) { device in
+                HStack(spacing: 8) {
+                    Image(systemName: Symbols.input(device.transport)).frame(width: 24, height: 22)
+                    Text(device.name)
+                    Spacer()
+                    VisibilityButton(name: device.name, uid: device.uid, hidden: model.hiddenDevices)
+                }
+            }
+        } header: {
+            Text("Inputs")
+        } footer: {
+            Text("Click the eye to keep a device out of Wavelane's lists. It goes on working, and one in use is always listed.")
+                .settingsNote()
         }
     }
 
@@ -183,6 +200,7 @@ private struct OutputsPage: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .help("Remove from the preferred outputs")
+            VisibilityButton(name: item.name, uid: item.uid, hidden: model.hiddenDevices)
             Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary).accessibilityHidden(true)
         }
         .contentShape(.rect)
@@ -209,7 +227,27 @@ private struct OutputsPage: View {
     }
 }
 
-// MARK: Volume keys
+/// An open eye for a device that is in the lists, a struck one for one that
+/// is kept out of them.
+private struct VisibilityButton: View {
+    let name: String
+    let uid: DeviceUID
+    let hidden: HiddenDevices
+
+    var body: some View {
+        let isHidden = hidden.contains(uid)
+        Button(isHidden ? "Show \(name)" : "Hide \(name)", systemImage: isHidden ? "eye.slash" : "eye") {
+            hidden.set(uid, hidden: !isHidden)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.plain)
+        .foregroundStyle(isHidden ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+        .frame(width: 22)
+        .help(isHidden ? "Hidden from Wavelane's lists. Click to show it." : "Hide from Wavelane's lists")
+    }
+}
+
+// MARK: Keyboard
 
 private struct ShortcutsPage: View {
     let model: MixerModel
@@ -251,22 +289,34 @@ private struct ShortcutsPage: View {
                 .settingsNote()
         }
         Section {
-            ForEach(ShortcutAction.allCases, id: \.self) { action in
-                VStack(alignment: .leading, spacing: 4) {
-                    LabeledContent(action.title) { ShortcutField(action: action, shortcuts: shortcuts) }
-                    if let problem = shortcuts.problem, problem.action == action {
-                        Text(problem.what.text).font(.callout).foregroundStyle(.red)
-                    }
-                }
-            }
+            rows(ShortcutAction.volume)
         } header: {
             Text("Shortcuts")
+        }
+        Section {
+            rows(ShortcutAction.playingApp)
+        } footer: {
+            Text("The playing app is the one in front if it plays, or else the one that started last.").settingsNote()
+        }
+        Section {
+            rows([.togglePanel])
         } footer: {
             HStack(alignment: .top) {
                 Text("Click a shortcut and press the new keys: a volume key or any other, with ⌃, ⌥, ⇧ or ⌘. Delete removes it, Esc keeps it.")
                     .settingsNote()
                 Spacer()
                 Button("Restore All") { shortcuts.restoreStandard() }.disabled(shortcuts.isStandard)
+            }
+        }
+    }
+
+    private func rows(_ actions: [ShortcutAction]) -> some View {
+        ForEach(actions, id: \.self) { action in
+            VStack(alignment: .leading, spacing: 4) {
+                LabeledContent(action.title) { ShortcutField(action: action, shortcuts: shortcuts) }
+                if let problem = shortcuts.problem, problem.action == action {
+                    Text(problem.what.text).font(.callout).foregroundStyle(.red)
+                }
             }
         }
     }

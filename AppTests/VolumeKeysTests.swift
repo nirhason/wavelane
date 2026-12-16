@@ -153,6 +153,48 @@ import Testing
         #expect(!MediaKeyPolicy.shouldIntercept(none, action: .volumeUp(fine: false)))
     }
 
+    @Test func thePlayingAppIsTheOneInFrontOrTheOneThatStartedLast() {
+        let keys = VolumeKeys()
+        keys.notePlaying([app("music"), app("chrome", playing: false)])
+        keys.notePlaying([app("chrome"), app("music")])
+        #expect(keys.playing == ["music", "chrome"])
+        let now = snapshot([app("chrome"), app("music"), app("notes", playing: false), app("call", exclusion: .conferencing)])
+        func choose(_ order: [String], _ inFront: String?) -> String? {
+            VolumeKeys.playingApp(in: now, startedLast: order, inFront: inFront)
+        }
+        #expect(choose(keys.playing, "notes") == "chrome")
+        #expect(choose(keys.playing, "music") == "music")
+        #expect(choose(["music", "call"], nil) == "music")
+        #expect(choose([], "notes") == "notes")
+        #expect(choose([], "finder") == nil)
+    }
+
+    @Test func aShortcutForThePlayingAppLeavesTheKeysWhereTheyAre() {
+        let keys = VolumeKeys()
+        keys.staysWithLast = true
+        keys.choose(.output("dac"))
+        let now = snapshot([app("music"), app("chrome")])
+        keys.notePlaying([app("music")])
+        #expect(keys.passToPlayingApp(in: now, inFront: nil))
+        #expect(keys.target(in: now) == .app("music"))
+        // Another app starts while the display is there: still the same one.
+        keys.notePlaying([app("music"), app("chrome")])
+        #expect(keys.passToPlayingApp(in: now, inFront: "chrome"))
+        #expect(keys.target(in: now) == .app("music"))
+        keys.displayClosed()
+        #expect(keys.target(in: now) == .output("dac"))
+        #expect(!keys.passToPlayingApp(in: snapshot([]), inFront: nil))
+    }
+
+    @Test func thePanelOpensWhateverTheSoundIsLike() {
+        var now = snapshot([], permission: .denied)
+        now.output.control = .unavailable
+        now.safeMode = true
+        #expect(MediaKeyPolicy.shouldIntercept(now, action: .togglePanel))
+        #expect(!MediaKeyPolicy.shouldIntercept(now, action: .playingApp(.up)))
+        #expect(MediaKeyPolicy.command(for: .togglePanel, in: now) == nil)
+    }
+
     /// With our own volume not working, the keys still turn an app down.
     @Test func aChosenTargetTakesTheKeysWhateverTheOutputIs() {
         var now = snapshot([app("music")])
@@ -228,6 +270,22 @@ import Testing
         hud.press(.volumeDown(fine: false))
         #expect(!hud.state.isChoosing)
         #expect(await wait { model.snapshot.outputVolumes.first { $0.deviceUID == "max" }?.level == 0.4375 })
+    }
+
+    @Test func theShortcutForThePlayingAppTurnsItAndNotTheOutput() async throws {
+        let model = MixerModel(backend: SampleEngine().backend)
+        #expect(await wait { !model.snapshot.apps.isEmpty })
+        let hud = VolumeHUD()
+        hud.follow(model)
+        defer { hud.panel?.orderOut(nil) }
+        let output = model.snapshot.output
+        hud.press(.playingApp(.mute))
+        let id = try #require(model.volumeKeys.passing)
+        let before = try #require(model.snapshot.apps.first { $0.id == id })
+        #expect(await wait { model.snapshot.apps.first { $0.id == id }?.muted == !before.muted })
+        #expect(model.snapshot.output == output)
+        hud.press(.volumeDown(fine: false))
+        #expect(await wait { model.snapshot.output.level < output.level })
     }
 
     /// An engine that is held up must not carry out a heap of steps at once.
