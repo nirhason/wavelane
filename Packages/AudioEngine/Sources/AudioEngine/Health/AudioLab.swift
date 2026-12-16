@@ -52,6 +52,7 @@ public enum AudioLab {
             case "meter": try await meter(context, &report)
             case "strip": try await strip(context, &report)
             case "eq": try await equalizer(context, &report)
+            case "output-eq": try await outputEqualizer(context, &report)
             case "boost": try await boost(context, &report)
             case "handover": try await handover(context, &report)
             case "engine": try await engine(context, &report)
@@ -219,6 +220,54 @@ public enum AudioLab {
         report.numbers["balancedRight"] = await settled()
         report.numbers["nanGuard"] = Double(session.health().nanGuardHits)
         await session.stop()
+    }
+
+    /// The output's own equaliser: first in the output's own session, at
+    /// full gain, as on an output with a volume of its own; then in an
+    /// app's strip, after the app's own equaliser.
+    private static func outputEqualizer(_ c: Context, _ report: inout LabReport) async throws {
+        let ours = try c.probe(excluding: [c.tone], "ours")
+        defer { ours.stop() }
+        func settled() async -> Double {
+            await pause(0.7)
+            _ = peak(ours)
+            await pause(1)
+            return peak(ours)
+        }
+        var bands = [Float](repeating: 0, count: Tone.bandCount)
+        bands[4] = 6      // the 500 Hz band is the one nearest the tone
+        let raised = Tone(equalizerOn: true, bands: bands)
+        let expected = Double(raised.response(at: 440, sampleRate: c.device.sampleRate))
+
+        let output = try await SystemSessionBuilder().makeSession(c.spec(.deviceVolume, gain: 1))
+        let flat = await settled()
+        report.numbers["output.flat"] = flat
+        output.setOutputTone(raised)
+        let alone = await settled()
+        report.numbers["output.raisedRatio"] = flat > 0 ? alone / flat : 0
+        report.numbers["output.raisedExpected"] = expected
+        output.setOutputTone(Tone(balance: 1))
+        report.numbers["output.balancedRight"] = await settled()
+        output.setOutputTone(Tone())
+        report.numbers["output.flatAgain"] = await settled()
+        report.numbers["output.nanGuard"] = Double(output.health().nanGuardHits)
+        report.numbers["output.gaps"] = Double(output.health().gaps)
+        await output.stop()
+
+        // An app's strip carries both: its own, then its output's.
+        let strip = try await SystemSessionBuilder().makeSession(c.spec(.app, gain: 1))
+        let plain = await settled()
+        report.numbers["strip.flat"] = plain
+        strip.setTone(raised)
+        strip.setOutputTone(raised)
+        let both = await settled()
+        report.numbers["strip.bothRatio"] = plain > 0 ? both / plain : 0
+        report.numbers["strip.bothExpected"] = expected * expected
+        strip.setTone(Tone())
+        let outputOnly = await settled()
+        report.numbers["strip.outputOnlyRatio"] = plain > 0 ? outputOnly / plain : 0
+        report.numbers["strip.gaps"] = Double(strip.health().gaps)
+        await strip.stop()
     }
 
     // MARK: Boost and the limiter

@@ -29,6 +29,7 @@ final class FakeSession: RunningSession, @unchecked Sendable {
     private var current: SessionSpec
     private var gains: [Float] = []
     private var tones: [Tone] = []
+    private var outputTones: [Tone] = []
     private var stops = 0
     private var abandons = 0
     private var fakeCallbacks: UInt64 = 0
@@ -83,6 +84,13 @@ final class FakeSession: RunningSession, @unchecked Sendable {
 
     func setTone(_ tone: Tone) {
         lock.withLock { current.tone = tone; tones.append(tone) }
+    }
+
+    /// Every tone handed to `setOutputTone`, oldest first.
+    var setOutputToneCalls: [Tone] { lock.withLock { outputTones } }
+
+    func setOutputTone(_ tone: Tone) {
+        lock.withLock { current.outputTone = tone; outputTones.append(tone) }
     }
 
     func health() -> SessionHealth {

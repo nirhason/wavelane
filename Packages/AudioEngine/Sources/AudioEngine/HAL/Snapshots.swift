@@ -77,6 +77,11 @@ public struct DeviceInfo: Sendable, Equatable, Identifiable {
     public var supportsAppSessions: Bool {
         isAlive && outputChannels > 0 && inputChannels == 0 && sampleRate.isFinite && sampleRate >= 1
     }
+
+    /// Whether the output can be given an equaliser and balance of its
+    /// own. That takes a session of ours on it, whether or not it has a
+    /// volume of its own; the same caution about inputs applies.
+    public var supportsOutputTone: Bool { supportsAppSessions }
 }
 
 /// The app a helper process works for.

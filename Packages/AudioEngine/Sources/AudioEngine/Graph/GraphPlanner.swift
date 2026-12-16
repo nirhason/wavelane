@@ -14,15 +14,26 @@ public enum GraphPlanner {
     /// `keeping`: apps whose strip stays although their settings no longer
     /// call for one. A slider dragged through 100% passes through "nothing
     /// to do", and stopping and starting the strip there would be heard.
+    ///
+    /// `keepingOutputs`: the same for an output whose session was there
+    /// only for its tone, and whose tone has just gone flat.
     public static func wants(
         config: Config, snapshot: HALSnapshot, panelOpen: Bool = false, ownPID: Int32 = getpid(),
-        keeping: Set<String> = []
+        keeping: Set<String> = [], keepingOutputs: Set<DeviceUID> = []
     ) -> [SessionSpec] {
-        // Untouched audio is never captured: full level and unmuted plans nothing.
-        var deviceSession: (device: DeviceInfo, gain: Float)?
-        if let device = snapshot.device(snapshot.defaultOutput), device.supportsSoftwareVolume,
-           let volume = config.softwareVolume[device.uid], volume.muted || volume.level < 1 {
-            deviceSession = (device, volume.muted ? 0 : VolumeTaper.gain(forSlider: volume.level))
+        // Untouched audio is never captured: full level, unmuted and with
+        // no tone of its own, the output in use plans nothing.
+        var deviceSession: (device: DeviceInfo, gain: Float, tone: Tone)?
+        if let device = snapshot.device(snapshot.defaultOutput), device.supportsOutputTone {
+            var gain: Float?
+            if device.supportsSoftwareVolume, let volume = config.softwareVolume[device.uid],
+               volume.muted || volume.level < 1 {
+                gain = volume.muted ? 0 : VolumeTaper.gain(forSlider: volume.level)
+            }
+            let tone = outputTone(of: device, config: config)
+            if gain != nil || !tone.isFlat || keepingOutputs.contains(device.uid) {
+                deviceSession = (device, gain ?? 1, tone)
+            }
         }
 
         var strips: [SessionSpec] = []
@@ -49,18 +60,28 @@ public enum GraphPlanner {
                     // output's own tap must not carry it as well.
                     leftOutOfDeviceTap += group.pids
                 }
+                // The output's own tone, like its volume, is the strip's to
+                // apply: on the output the app was sent to, where nothing
+                // else would, and on the output in use, whose own tap the
+                // strip takes the app out of.
+                var toneOfOutput = Tone()
                 if let target {
                     // Nothing else turns the app down on the output it was
                     // sent to: the strip applies that output's own volume.
                     gain *= softwareGain(of: target, config: config, inUse: target.uid == snapshot.defaultOutput)
-                } else if let deviceSession, deviceSession.device.uid == device.uid {
-                    // The strip takes the app out of the output's own tap, so
-                    // it has to apply the output's volume itself.
-                    gain *= deviceSession.gain
+                    toneOfOutput = outputTone(of: target, config: config)
+                } else if device.uid == snapshot.defaultOutput {
+                    if let deviceSession, deviceSession.device.uid == device.uid {
+                        // The strip takes the app out of the output's own tap,
+                        // so it has to apply the output's volume itself.
+                        gain *= deviceSession.gain
+                    }
+                    toneOfOutput = outputTone(of: device, config: config)
                 }
                 strips.append(SessionSpec(
                     kind: .app, deviceUID: device.uid, sampleRate: device.sampleRate, gain: gain,
-                    appID: group.bundleID, processes: group.pids, tone: settings.tone.applied
+                    appID: group.bundleID, processes: group.pids, tone: settings.tone.applied,
+                    outputTone: toneOfOutput
                 ))
             } else if panelOpen, group.isApp, group.isPlaying, meters.count < meterLimit {
                 meters.append(SessionSpec(
@@ -75,7 +96,7 @@ public enum GraphPlanner {
             specs.append(SessionSpec(
                 kind: .deviceVolume, deviceUID: deviceSession.device.uid,
                 sampleRate: deviceSession.device.sampleRate, gain: deviceSession.gain,
-                processes: leftOutOfDeviceTap.sorted()
+                processes: leftOutOfDeviceTap.sorted(), outputTone: deviceSession.tone
             ))
         }
         return specs
@@ -86,10 +107,21 @@ public enum GraphPlanner {
     /// permission is known to be granted.
     public static func plan(
         config: Config, snapshot: HALSnapshot, permission: CapturePermission,
-        panelOpen: Bool = false, ownPID: Int32 = getpid(), keeping: Set<String> = []
+        panelOpen: Bool = false, ownPID: Int32 = getpid(), keeping: Set<String> = [],
+        keepingOutputs: Set<DeviceUID> = []
     ) -> [SessionSpec] {
-        permission == .granted
-            ? wants(config: config, snapshot: snapshot, panelOpen: panelOpen, ownPID: ownPID, keeping: keeping) : []
+        guard permission == .granted else { return [] }
+        return wants(
+            config: config, snapshot: snapshot, panelOpen: panelOpen, ownPID: ownPID,
+            keeping: keeping, keepingOutputs: keepingOutputs
+        )
+    }
+
+    /// The equaliser and balance of an output, as they are heard; flat for
+    /// an output that cannot carry one.
+    static func outputTone(of device: DeviceInfo, config: Config) -> Tone {
+        guard device.supportsOutputTone else { return Tone() }
+        return config.outputTone[device.uid]?.applied ?? Tone()
     }
 
     /// Whether the app is left alone: the user's own answer when there is

@@ -28,12 +28,16 @@ public struct SessionSpec: Sendable, Equatable {
     public var processes: [Int32]
     /// The equaliser and balance, as they are heard. Applied live, like the gain.
     public var tone: Tone
+    /// The equaliser and balance of the output the session plays to, after
+    /// the app's own. Applied live. An output's own session has only this.
+    public var outputTone: Tone
 
     public init(
         kind: Kind, deviceUID: DeviceUID, sampleRate: Double, gain: Float,
-        appID: String? = nil, processes: [Int32] = [], tone: Tone = Tone()
+        appID: String? = nil, processes: [Int32] = [], tone: Tone = Tone(), outputTone: Tone = Tone()
     ) {
         self.tone = tone
+        self.outputTone = outputTone
         self.kind = kind
         self.deviceUID = deviceUID
         self.sampleRate = sampleRate
@@ -101,6 +105,8 @@ public protocol RunningSession: Sendable {
     func setGain(_ gain: Float)
     /// Changes the equaliser and balance of the running session.
     func setTone(_ tone: Tone)
+    /// Changes the equaliser and balance of the session's output.
+    func setOutputTone(_ tone: Tone)
     /// Replaces the spec's process list on the running session, without a rebuild.
     func setProcesses(_ processes: [Int32])
     func health() -> SessionHealth

@@ -137,6 +137,10 @@ public struct Config: Codable, Sendable, Equatable {
     /// Named sets of what apps sound like, by profile name and then by
     /// bundle identifier. Since version 3.
     public var profiles: [String: [String: AppSound]]
+    /// The equaliser and balance of an output, by device. Only outputs
+    /// whose tone says anything are kept. Read by version 3 and later; a
+    /// file without it has none.
+    public var outputTone: [DeviceUID: Tone]
 
     public static let profileLimit = 20
     public static let profileNameLimit = 40
@@ -148,10 +152,11 @@ public struct Config: Codable, Sendable, Equatable {
         apps = [:]
         outputPriority = []
         profiles = [:]
+        outputTone = [:]
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, softwareVolume, superVolumeKeysEnabled, apps, outputPriority, profiles
+        case version, softwareVolume, superVolumeKeysEnabled, apps, outputPriority, profiles, outputTone
     }
 
     private struct AnyKey: CodingKey {
@@ -187,6 +192,14 @@ public struct Config: Codable, Sendable, Equatable {
             }
         }
         profiles = read
+        // And for the outputs' tones: one that cannot be read costs itself.
+        var tones: [DeviceUID: Tone] = [:]
+        if let entries = try? container.nestedContainer(keyedBy: AnyKey.self, forKey: .outputTone) {
+            for key in entries.allKeys {
+                tones[key.stringValue] = try? entries.decode(Tone.self, forKey: key)
+            }
+        }
+        outputTone = tones
     }
 
     /// Values a hand-edited or damaged file could carry, brought back in range.
@@ -208,6 +221,10 @@ public struct Config: Codable, Sendable, Equatable {
                 let sound = app.value.sanitized()
                 if !app.key.isEmpty, !sound.isDefault { sounds[app.key] = sound }
             }
+        }
+        copy.outputTone = outputTone.reduce(into: [:]) { result, entry in
+            let tone = entry.value.sanitized()
+            if !entry.key.isEmpty, tone != Tone() { result[entry.key] = tone }
         }
         copy.softwareVolume = softwareVolume.mapValues { entry in
             SoftwareVolume(level: entry.level.isFinite ? min(1, max(0, entry.level)) : 1, muted: entry.muted)

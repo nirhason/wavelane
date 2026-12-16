@@ -29,6 +29,14 @@ extension EngineSnapshot {
     func with(_ config: Config, chosenProfile: String? = nil) -> EngineSnapshot {
         var copy = self
         copy.outputPriority = config.outputPriority
+        if let uid = copy.output.deviceUID, let device = copy.devices.first(where: { $0.uid == uid }),
+           device.supportsOutputTone, !copy.safeMode {
+            copy.outputToneAvailable = true
+            copy.outputTone = config.outputTone[uid] ?? Tone()
+        } else {
+            copy.outputToneAvailable = false
+            copy.outputTone = Tone()
+        }
         copy.profiles = config.profiles.keys.sorted()
         let sounds = config.currentSounds
         let matching = copy.profiles.filter { config.profiles[$0] == sounds }
@@ -57,6 +65,10 @@ public struct EngineSnapshot: Sendable, Equatable {
     public var profiles: [String] = []
     /// The profile that the apps sound like right now, if any.
     public var activeProfile: String?
+    /// The equaliser and balance of the output in use.
+    public var outputTone = Tone()
+    /// False for an output that cannot be given one, and in Safe Mode.
+    public var outputToneAvailable = false
 
     public init(
         devices: [DeviceInfo], output: EndpointState, input: EndpointState, systemOutputUID: DeviceUID?,
@@ -79,6 +91,8 @@ public enum EngineCommand: Sendable, Equatable {
     case selectDevice(DeviceUID, role: DeviceRole)
     case setOutputLevel(Float)
     case setOutputMuted(Bool)
+    /// The equaliser and balance of the output in use.
+    case setOutputTone(Tone)
     /// +1 / -1 per key press. A step is 1/16 of the slider; a fine step 1/64.
     case stepOutputLevel(Int, fine: Bool)
     case toggleOutputMute
@@ -186,6 +200,8 @@ public actor Engine {
     static let lingerPeriod: Duration = .seconds(3)
     /// Apps whose strip is being kept that way, and until when.
     private var lingering: [String: ContinuousClock.Instant] = [:]
+    /// The same for an output whose session was there only for its tone.
+    private var lingeringOutputs: [DeviceUID: ContinuousClock.Instant] = [:]
     /// The profile the user last saved or applied: of several that match
     /// what the apps sound like, this is the one shown as active.
     private var chosenProfile: String?
@@ -285,8 +301,10 @@ public actor Engine {
                 await self.replan()
             }
             let done = self.lingering.filter { self.now() >= $0.value }.map(\.key)
-            if !done.isEmpty {
+            let doneOutputs = self.lingeringOutputs.filter { self.now() >= $0.value }.map(\.key)
+            if !done.isEmpty || !doneOutputs.isEmpty {
                 for id in done { self.lingering[id] = nil }
+                for uid in doneOutputs { self.lingeringOutputs[uid] = nil }
                 await self.replan()
             }
             let observed = await self.watchdog.tick()
@@ -385,6 +403,8 @@ public actor Engine {
             await setOutput(level: level)
         case let .setOutputMuted(muted):
             await setOutput(muted: muted)
+        case let .setOutputTone(tone):
+            await setOutput(tone: tone)
         case let .stepOutputLevel(steps, fine):
             await setOutput(level: outputState().level + Float(steps) * (fine ? Self.fineStep : Self.step))
         case .toggleOutputMute:
@@ -507,6 +527,24 @@ public actor Engine {
             entry.muted = muted
             await store(entry, for: device.uid)
         }
+    }
+
+    private func setOutput(tone raw: Tone) async {
+        guard !safeMode, let device = halState.device(halState.defaultOutput), device.supportsOutputTone else { return }
+        let tone = raw.sanitized()
+        // A tone that says nothing is not kept.
+        let stored = tone == Tone() ? nil : tone
+        let before = config.outputTone[device.uid]
+        guard stored != before else { return }
+        // A session that was there only for the tone stays a moment: see `lingerPeriod`.
+        if !tone.isFlat {
+            lingeringOutputs[device.uid] = nil
+        } else if before?.isFlat == false {
+            lingeringOutputs[device.uid] = now() + Self.lingerPeriod
+        }
+        config.outputTone[device.uid] = stored
+        try? store.save(config)
+        await replan()
     }
 
     /// Changes one app's settings, saves them and brings the sessions in line.
@@ -641,19 +679,26 @@ public actor Engine {
         // else that was waiting (the Mac slept, the app quit, it was left
         // alone, its strip failed) is forgotten here.
         let instant = now()
-        let stripped = Set(await reconciler.running.compactMap { $0.spec.kind == .app ? $0.spec.appID : nil })
+        let running = await reconciler.running.map(\.spec)
+        let stripped = Set(running.compactMap { $0.kind == .app ? $0.appID : nil })
         lingering = lingering.filter { instant < $0.value && stripped.contains($0.key) }
         let keeping = Set(lingering.keys)
+        // The same for an output: only one whose session is running now.
+        let carried = Set(running.compactMap { $0.kind == .deviceVolume ? $0.deviceUID : nil })
+        lingeringOutputs = lingeringOutputs.filter { instant < $0.value && carried.contains($0.key) }
+        let keepingOutputs = Set(lingeringOutputs.keys)
         let wanted = GraphPlanner.wants(
-            config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID, keeping: keeping
+            config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID,
+            keeping: keeping, keepingOutputs: keepingOutputs
         )
         needsPermission = !wanted.isEmpty && permission != .granted
         // The answer has to be known before a session that mutes other apps
         // is started; the probe finds it out and comes back here.
         if needsPermission, permission == .notRequested, probeIsDue { startProbe(recheck: false) }
         plan = GraphPlanner.plan(
-            config: config, snapshot: halState, permission: permission, panelOpen: panelOpen, ownPID: ownPID
-        , keeping: keeping)
+            config: config, snapshot: halState, permission: permission, panelOpen: panelOpen, ownPID: ownPID,
+            keeping: keeping, keepingOutputs: keepingOutputs
+        )
         let failures = await reconciler.reconcile(plan)
         if failures.contains(where: { $0.error as? SessionError == .permissionDenied }) {
             permission = .denied

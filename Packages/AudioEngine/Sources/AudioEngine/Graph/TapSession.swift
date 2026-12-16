@@ -38,6 +38,13 @@ public final class TapSession: RunningSession, @unchecked Sendable {
         io.setTone(tone)
     }
 
+    public func setOutputTone(_ tone: Tone) {
+        lock.lock()
+        current.outputTone = tone
+        lock.unlock()
+        io.setOutputTone(tone)
+    }
+
     /// Edits the running tap's process list (spike 8: no gap in the audio).
     /// A process that has exited since the list was made is left out.
     ///
@@ -117,6 +124,7 @@ public struct SystemSessionBuilder: SessionBuilding {
         )
         io.setGain(spec.gain)
         io.setTone(spec.tone)
+        io.setOutputTone(spec.outputTone)
         do {
             try io.start()
         } catch {

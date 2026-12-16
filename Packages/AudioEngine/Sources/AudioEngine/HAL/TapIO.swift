@@ -176,6 +176,20 @@ final class TapIO: @unchecked Sendable {
         sc_strip_set_balance(strip, heard.balance)
     }
 
+    /// The same for the output the session plays to: a second equaliser
+    /// and balance after the first.
+    func setOutputTone(_ tone: Tone) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let strip else { return }
+        let heard = tone.applied
+        heard.bands.withUnsafeBufferPointer { bands in
+            guard let base = bands.baseAddress, bands.count == Tone.bandCount else { return }
+            sc_strip_set_output_eq(strip, base, heard.preamp)
+        }
+        sc_strip_set_output_balance(strip, heard.balance)
+    }
+
     /// Replaces the running tap's process list: the processes tapped, or for
     /// a tap on a whole device the processes left out. IO keeps running.
     /// False when the system did not take the change.
