@@ -1,0 +1,111 @@
+# Wavelane
+
+<!-- Written for the first release (1.0), which includes per-app control and
+     routing. Publish it together with that release, not before. -->
+
+An audio mixer and router for macOS, in one app:
+
+- **Mixer**, in the menu bar: volume control for every app and every output,
+  including displays and other devices that macOS gives no volume slider.
+- **Routing**: virtual audio devices that carry sound from your apps
+  and microphones into other apps, connected with cables in a visual editor.
+
+Free and open source, for Apple Silicon Macs on macOS 26 and later.
+
+## Features
+
+**Mixer**
+
+- Volume, mute and boost for each app.
+- Send an app's sound to a different output.
+- Equaliser and balance, per app and per output.
+- Software volume for outputs with no volume control of their own, such as
+  monitors over HDMI or DisplayPort, with the keyboard's volume keys.
+- Choose the output, input and sound-effects device from the menu bar.
+- Profiles and preferred outputs.
+
+**Routing**
+
+- Virtual audio devices that other apps see as a microphone or speaker.
+- A visual editor to mix apps and microphones into those devices with cables.
+- Monitoring, to hear what a virtual device carries.
+
+## Permissions and privacy
+
+| Permission | Why |
+|---|---|
+| Audio access | Controlling or routing an app's sound means capturing it and playing it back. macOS asks before any app may do that. |
+| Microphone (optional) | Lets you route microphones and other inputs into virtual devices. |
+| Accessibility (optional) | Lets the volume and mute keys control those outputs. The app looks only at the volume keys. |
+
+Audio is processed live on your Mac. It is never recorded or sent anywhere, and
+the app makes no network connections.
+
+## Build from source
+
+You need a Mac with Apple Silicon, macOS 26 or later, Xcode with the macOS 26
+SDK or later, and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+(`brew install xcodegen`).
+
+From a clone of this repository:
+
+```bash
+git submodule update --init
+cp Config/Local.xcconfig.example Config/Local.xcconfig
+```
+
+Put your own Apple Developer Team ID in `Config/Local.xcconfig`, then:
+
+```bash
+xcodegen generate
+xcodebuild -project Wavelane.xcodeproj -scheme App -derivedDataPath build build
+open build/Build/Products/Debug/Wavelane.app
+```
+
+Run the tests:
+
+```bash
+swift test --package-path Packages/AudioCore
+swift test --package-path Packages/AudioEngine
+xcodebuild test -project Wavelane.xcodeproj -scheme App -derivedDataPath build
+```
+
+## Known limitations
+
+- If the app quits or crashes, a software-volume output returns to full level at
+  once. Keep the monitor's own volume at a comfortable maximum.
+- An output that also has inputs, such as a headset or USB interface, gets no
+  software volume yet if it has no volume control of its own.
+- When software volume starts, macOS may switch AirPods you are wearing to this
+  Mac. To avoid it, set the AirPods' "Connect to This Mac" option to "When Last
+  Connected to This Mac".
+
+## How it is built
+
+- `App`: the menu-bar interface, in SwiftUI and AppKit.
+- `Packages/AudioEngine`: finds devices and manages audio sessions, in Swift 6.
+- `Packages/AudioCore`: the realtime audio processing, in C++20.
+
+The reasoning behind it is in [docs/design.md](docs/design.md), and the
+measurements in [docs/spikes.md](docs/spikes.md).
+
+## Contributing
+
+Bug reports are welcome. Please include your macOS version, your Mac model, the
+audio device, and the steps that cause the problem. For a larger change, open an
+issue first so we can agree on the approach.
+
+This is a side project, so replies may take a while.
+
+To keep the licence clean, please do not submit code copied from GPL projects or
+from commercial audio apps.
+
+## Support the project
+
+Wavelane is free, with no locked features. If it is useful to you, you can
+[support it through GitHub Sponsors](https://github.com/sponsors/nirhason).
+
+## Licence
+
+[MIT](LICENSE). The development experiments in `Spikes` use
+[libASPL](https://github.com/gavv/libASPL), also under the MIT licence.
