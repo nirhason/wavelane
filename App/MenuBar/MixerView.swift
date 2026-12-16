@@ -10,6 +10,7 @@ struct MixerView: View {
     var onHeightChange: (CGFloat) -> Void = { _ in }
     var onShowPermissions: () -> Void = {}
     var onShowSettings: () -> Void = {}
+    var onShowRouting: () -> Void = {}
     /// The settings where devices are hidden and shown.
     var onShowDevices: () -> Void = {}
     /// Asks for a name and saves what the apps sound like now under it.
@@ -74,7 +75,7 @@ struct MixerView: View {
                 if snapshot.safeMode { safeModeNotice }
                 EndpointRow(
                     title: "Output", isInput: false,
-                    devices: model.outputDevices(keeping: snapshot.output.deviceUID), selected: model.device(snapshot.output.deviceUID),
+                    devices: model.systemOutputs(keeping: snapshot.output.deviceUID), selected: model.device(snapshot.output.deviceUID),
                     state: snapshot.output,
                     meter: { [meters] in meters.reading(MeterBoard.outputKey) },
                     onSelect: { model.send(.selectDevice($0, role: .output)) },
@@ -129,7 +130,7 @@ struct MixerView: View {
                 )
                 EndpointRow(
                     title: "Sound Effects", isInput: false,
-                    devices: model.outputDevices(keeping: snapshot.systemOutputUID), selected: model.device(snapshot.systemOutputUID),
+                    devices: model.systemOutputs(keeping: snapshot.systemOutputUID), selected: model.device(snapshot.systemOutputUID),
                     state: model.alertVolume.state,
                     onSelect: { model.send(.selectDevice($0, role: .systemOutput)) },
                     onChooseDevices: onShowDevices,
@@ -312,13 +313,30 @@ struct MixerView: View {
                 .accessibilityLabel(showHidden ? "Hide hidden apps" : "Show \(sections.hidden.count) hidden apps")
             }
             Spacer()
+            // The way into the routing window: virtual devices and what
+            // feeds them.
+            Button(action: onShowRouting) {
+                HStack(spacing: 4) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .font(.system(size: 10, weight: .medium))
+                    Text("Routing…")
+                        .font(.system(size: 11))
+                }
+                .foregroundStyle(Clear.quiet)
+                .padding(.horizontal, 4)
+                .frame(height: 22)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Virtual devices and what feeds them")
             Menu {
                 if !sections.hidden.isEmpty {
                     Toggle("Show Hidden Apps", isOn: $showHidden)
                     Divider()
                 }
                 SettingsMenu(
-                    model: model, onShowSettings: onShowSettings, onSaveProfile: onSaveProfile
+                    model: model, onShowSettings: onShowSettings, onShowRouting: onShowRouting,
+                    onSaveProfile: onSaveProfile
                 )
             } label: {
                 Image(systemName: "gearshape.fill")

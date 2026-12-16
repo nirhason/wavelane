@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mediaKeys: MediaKeyTap?
     private var hotKeys: HotKeys?
     private var settings: SettingsWindowController?
+    private var routing: RoutingWindowController?
     private var onboarding: OnboardingWindowController?
     private let hud = VolumeHUD()
     private var permissionTimer: Timer?
@@ -55,6 +56,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.settings = settings
             controller.onShowSettings = { settings.show() }
             controller.onShowDevices = { settings.show(.outputs) }
+            let routing = RoutingWindowController(model: model, defaults: nil)
+            self.routing = routing
+            controller.onShowRouting = { routing.show() }
+            // `--show-routing <list|cables|matrix>`
+            if let flag = CommandLine.arguments.firstIndex(of: "--show-routing"), CommandLine.arguments.count > flag + 1 {
+                routing.show()
+                routing.routing?.editor = RoutingEditor(rawValue: CommandLine.arguments[flag + 1]) ?? .list
+            }
             hud.follow(model)
             startHotKeys(model: model)
             // `--show-settings <page>`
@@ -121,6 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settings = settings
         controller.onShowSettings = { settings.show() }
         controller.onShowDevices = { settings.show(.outputs) }
+        let routing = RoutingWindowController(model: model, defaults: .standard)
+        self.routing = routing
+        controller.onShowRouting = { routing.show() }
         onboarding.showIfFirstLaunch()
         // The first look takes macOS a sixth of a second: not when the panel
         // opens, which must be at once.

@@ -12,7 +12,7 @@ final class SampleEngine: @unchecked Sendable {
     private var listeners: [AsyncStream<EngineSnapshot>.Continuation] = []
     private let started = Date()
 
-    init(safeMode: Bool = false) {
+    init(safeMode: Bool = false, driver: DriverState = .ready) {
         let devices = [
             DeviceInfo(uid: "speakers", name: "Mac mini Speakers", transport: .builtIn, outputChannels: 2, inputChannels: 0,
                        sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true,
@@ -27,6 +27,8 @@ final class SampleEngine: @unchecked Sendable {
             DeviceInfo(uid: "bt-speaker", name: "Kitchen Speaker", transport: .bluetooth, outputChannels: 2, inputChannels: 0,
                        sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true),
             DeviceInfo(uid: "mic", name: "Studio Display Microphone", transport: .usb, outputChannels: 0, inputChannels: 1,
+                       sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: true, isAlive: true),
+            DeviceInfo(uid: "usbmic", name: "USB Microphone", transport: .usb, outputChannels: 0, inputChannels: 1,
                        sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: true, isAlive: true),
         ]
         func app(
@@ -74,7 +76,45 @@ final class SampleEngine: @unchecked Sendable {
         snapshot.outputVolumes = devices.filter { $0.outputChannels > 0 }.map {
             EndpointState(deviceUID: $0.uid, level: 0.5, muted: false, control: $0.hasHardwareOutputVolume ? .hardware : .software)
         }
+        snapshot.driver = driver
+        snapshot.microphonePermission = .granted
+        snapshot.virtualDevices = Self.virtualDevices
+        showVirtualDevices()
         snapshot.outputTone = Tone(equalizerOn: true, bands: [3, 2, 1, 0, 0, 0, 0, 1, 2, 2])
+    }
+
+    /// The same devices as in the approved drawing of the routing window.
+    private static let virtualDevices: [VirtualDevice] = {
+        func app(_ id: String, _ name: String, _ volume: Float, to first: Int = 0) -> RoutingSource {
+            RoutingSource(kind: .app, reference: id, name: name, volume: volume, links: [
+                RouteLink(from: 0, to: first), RouteLink(from: 1, to: first + 1),
+            ])
+        }
+        func input(_ uid: String, _ name: String, to channels: [Int]) -> RoutingSource {
+            RoutingSource(kind: .input, reference: uid, name: name, channels: 1, links: Set(channels.map { RouteLink(from: 0, to: $0) }))
+        }
+        return [
+            VirtualDevice(id: "stream", name: "Stream Mix", sources: [
+                app("com.apple.Music", "Music", 0.7), input("mic", "Studio Display Microphone", to: [0, 1]),
+                app("com.google.Chrome", "Google Chrome", 0.9),
+            ], monitors: [RoutingMonitor(deviceUID: "max", name: "AirPods Max")]),
+            VirtualDevice(id: "podcast", name: "Podcast", channels: 4, sources: [
+                input("usbmic", "USB Microphone", to: [0]), input("mic", "Studio Display Microphone", to: [1]),
+                app("com.apple.FaceTime", "FaceTime", 1, to: 2),
+            ], monitors: [RoutingMonitor(deviceUID: "headphones", name: "WH-1000XM5", volume: 0.6)]),
+            VirtualDevice(id: "recorder", name: "Call Recorder", isOn: false, sources: [
+                app("com.apple.FaceTime", "FaceTime", 1), input("mic", "Studio Display Microphone", to: [0, 1]),
+            ]),
+        ]
+    }()
+
+    /// Those that are on are devices like any other.
+    private func showVirtualDevices() {
+        snapshot.devices.removeAll(where: \.isOurs)
+        snapshot.devices += snapshot.virtualDevices.filter(\.isOn).map {
+            DeviceInfo(uid: $0.uid, name: $0.name, transport: .virtual, outputChannels: $0.channels, inputChannels: $0.channels,
+                       sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true)
+        }
     }
 
     var backend: MixerBackend {
@@ -82,7 +122,8 @@ final class SampleEngine: @unchecked Sendable {
             apply: { [self] in apply($0) },
             current: { [self] in lock.withLock { snapshot } },
             snapshots: { [self] in stream() },
-            meters: { [self] in meters() }
+            meters: { [self] in meters() },
+            routingMeters: { [self] in routingMeters() }
         )
     }
 
@@ -149,6 +190,18 @@ final class SampleEngine: @unchecked Sendable {
                 snapshot.activeProfile = name
             case let .applyProfile(name): snapshot.activeProfile = name
             case let .deleteProfile(name): snapshot.profiles.removeAll { $0 == name }
+            case let .setVirtualDevice(device):
+                guard let device = device.sanitized() else { break }
+                if let index = snapshot.virtualDevices.firstIndex(where: { $0.id == device.id }) {
+                    snapshot.virtualDevices[index] = device
+                } else {
+                    snapshot.virtualDevices.append(device)
+                }
+                showVirtualDevices()
+            case let .removeVirtualDevice(id):
+                snapshot.virtualDevices.removeAll { $0.id == id }
+                showVirtualDevices()
+            case .requestMicrophonePermission, .retryVirtualDevice, .lookAtRouting: break
             case .requestCapturePermission, .retrySoftwareVolume, .setPanelOpen, .systemWillSleep, .systemDidWake:
                 break
             }
@@ -190,6 +243,29 @@ final class SampleEngine: @unchecked Sendable {
         }
         if output.control == .software {
             levels[MeterBoard.outputKey] = MeterLevel(peak: output.muted ? 0 : loudest * output.level)
+        }
+        return levels
+    }
+}
+
+extension SampleEngine {
+    private func routingMeters() -> [String: MeterLevel] {
+        let devices = lock.withLock { snapshot.virtualDevices }.filter(\.isOn)
+        let time = Date().timeIntervalSince(started)
+        var levels: [String: MeterLevel] = [:]
+        for device in devices {
+            var loudest: Float = 0
+            for (index, source) in device.sources.enumerated() where !source.muted && !source.links.isEmpty {
+                let t = time + Double(index) * 5.17
+                let beat = pow(1 - (t * 1.7).truncatingRemainder(dividingBy: 1), 2)
+                let peak = (0.08 + Float(0.4 * beat + 0.2 * (sin(t) + 1) / 2)) * VolumeTaper.gain(forSlider: source.volume)
+                levels[MeterBoard.key(source: source.id, into: device.uid)] = MeterLevel(peak: peak)
+                loudest = max(loudest, peak)
+            }
+            for monitor in device.monitors where !monitor.muted {
+                levels[MeterBoard.key(listeningTo: device.id, on: monitor.deviceUID)] =
+                    MeterLevel(peak: loudest * VolumeTaper.gain(forSlider: monitor.volume))
+            }
         }
         return levels
     }

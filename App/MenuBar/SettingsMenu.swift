@@ -7,6 +7,7 @@ import SwiftUI
 struct SettingsMenu: View {
     let model: MixerModel
     var onShowSettings: () -> Void = {}
+    var onShowRouting: () -> Void = {}
     var onSaveProfile: () -> Void = {}
 
     private var snapshot: EngineSnapshot { model.snapshot }
@@ -14,6 +15,7 @@ struct SettingsMenu: View {
     var body: some View {
         Button("Settings…", action: onShowSettings)
             .keyboardShortcut(",")
+        Button("Routing…", action: onShowRouting)
         profiles
         Divider()
         Button("Quit \(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Wavelane")") {

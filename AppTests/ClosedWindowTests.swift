@@ -22,6 +22,17 @@ import Testing
         #expect(await isGone { content })
     }
 
+    @Test func theRoutingWindowsContentIsLetGoWhenClosed() async {
+        let controller = RoutingWindowController(model: MixerModel(backend: SampleEngine().backend), defaults: nil)
+        weak var content: NSViewController?
+        controller.show()
+        content = controller.window?.contentViewController
+        #expect(content != nil)
+        controller.window?.close()
+        #expect(controller.window == nil)
+        #expect(await isGone { content })
+    }
+
     @Test func thePermissionsWindowsContentIsLetGoWhenClosed() async {
         let controller = OnboardingWindowController(model: MixerModel(backend: SampleEngine().backend))
         weak var content: NSViewController?

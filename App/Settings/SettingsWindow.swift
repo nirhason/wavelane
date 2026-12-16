@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// A menu-bar app has no menus to carry ⌘W.
-private final class SettingsWindow: NSWindow {
+final class KeyClosingWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // By its place on the keyboard, so that it works in any language.
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.keyCode == 13 {
@@ -47,7 +47,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let window = SettingsWindow(contentViewController: NSHostingController(rootView: SettingsView(
+        let window = KeyClosingWindow(contentViewController: NSHostingController(rootView: SettingsView(
             model: model, navigation: navigation, loginItem: loginItem,
             onShowPermissions: onShowPermissions, onSaveProfile: onSaveProfile,
             onPageChange: { [weak self] in self?.showTitle() }

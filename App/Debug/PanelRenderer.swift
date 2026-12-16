@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import AudioEngine
 import SwiftUI
 
 /// Development aid (`--sample-data --render-panel <folder>`): draws the
@@ -11,6 +12,7 @@ enum PanelRenderer {
     static func run(model: MixerModel, folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         model.meters.start()
+        model.routingMeters.start()
         model.alertVolume.refresh()
         let installed = InstalledApps.scan([URL(fileURLWithPath: "/System/Applications")])
         var windows: [NSWindow] = []
@@ -51,15 +53,68 @@ enum PanelRenderer {
                 VolumeHUDView(model: model, state: state, onToggleList: {}, onChoose: { _ in }), radius: 28
             )
             jobs.append((host(hud, appearance, &windows), folder.appendingPathComponent("hud-\(name).png")))
+            // The routing window, each editor, beside the gallery's pictures.
+            for (editor, device) in routingPictures {
+                let routing = RoutingModel(mixer: model)
+                routing.editor = editor
+                routing.selectedID = device
+                let view = host(
+                    RoutingView(routing: routing, onGlass: false)
+                        .frame(width: RoutingWindowController.size.width, height: RoutingWindowController.size.height),
+                    appearance, &windows
+                )
+                jobs.append((view, folder.appendingPathComponent("routing-\(name)-\(device)-\(editor.rawValue).png")))
+            }
+            // What the drawing does not show: no driver yet, a wide device
+            // with an interface of many inputs, and nothing made.
+            let bare = RoutingModel(mixer: MixerModel(backend: SampleEngine(driver: .missing).backend))
+            let wide = RoutingModel(mixer: MixerModel(backend: SampleEngine().backend))
+            let empty = RoutingModel(mixer: MixerModel(backend: SampleEngine(driver: .missing).backend))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                for id in ["stream", "podcast", "recorder"] { empty.removeDevice(id) }
+                wide.change("stream") { $0.channels = 64 }
+                wide.add(RoutingSource(
+                    kind: .input, reference: "interface", name: "Interface", channels: 8,
+                    links: RoutingWords.destinations(sourceChannels: 8, deviceChannels: 64)[0]
+                ), to: "stream")
+                wide.click(.source(id: "input:interface", channel: 2), in: "stream")
+            }
+            for (title, routing, editor) in [
+                ("no-driver", bare, RoutingEditor.list), ("empty", empty, .list), ("wide-matrix", wide, .matrix),
+            ] {
+                routing.editor = editor
+                let view = host(
+                    RoutingView(routing: routing, onGlass: false)
+                        .frame(width: RoutingWindowController.size.width, height: RoutingWindowController.size.height),
+                    appearance, &windows
+                )
+                jobs.append((view, folder.appendingPathComponent("routing-\(name)-\(title).png")))
+            }
+            let cables = host(
+                RoutingCableEditor(routing: wide, device: VirtualDevice(id: "stream", name: "Wide", channels: 8, sources: [
+                    RoutingSource(kind: .input, reference: "interface", name: "Interface", channels: 8,
+                                  links: RoutingWords.destinations(sourceChannels: 8, deviceChannels: 8)[0]),
+                    RoutingSource(kind: .app, reference: "com.apple.Music", name: "Music", muted: true,
+                                  links: RoutingSource.firstLinks(channels: 2, into: 8)),
+                ])).padding(20).frame(width: 760).background(Color(nsColor: .windowBackgroundColor)),
+                appearance, &windows
+            )
+            jobs.append((cables, folder.appendingPathComponent("routing-\(name)-wide-cables.png")))
             jobs.append((host(symbols, appearance, &windows), folder.appendingPathComponent("symbols-\(name).png")))
         }
-        // Time for the sample data to arrive and the meters to move.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        // Time for the sample data to arrive, what it moved to settle, and
+        // the meters to move.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             for (view, url) in jobs { write(view, to: url) }
             _ = windows
             exit(0)
         }
     }
+
+    private static let routingPictures: [(RoutingEditor, String)] = [
+        (.list, "stream"), (.cables, "stream"), (.matrix, "stream"),
+        (.list, "podcast"), (.cables, "podcast"), (.matrix, "podcast"), (.list, "recorder"),
+    ]
 
     private static func layout(toneEditor: String) -> PanelLayout {
         let layout = PanelLayout()

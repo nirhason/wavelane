@@ -26,6 +26,8 @@ final class StatusItemController {
 
     var onShowSettings: () -> Void = {}
 
+    var onShowRouting: () -> Void = {}
+
     /// The settings, at the page of devices.
     var onShowDevices: () -> Void = {}
 
@@ -65,6 +67,7 @@ final class StatusItemController {
         let menu = NSHostingMenu(rootView: SettingsMenu(
             model: model,
             onShowSettings: { [weak self] in self?.onShowSettings() },
+            onShowRouting: { [weak self] in self?.onShowRouting() },
             onSaveProfile: { [weak self] in self?.saveProfile() }
         ))
         button.highlight(true)
@@ -130,6 +133,10 @@ final class StatusItemController {
             onShowSettings: { [weak self] in
                 self?.closePanel()
                 self?.onShowSettings()
+            },
+            onShowRouting: { [weak self] in
+                self?.closePanel()
+                self?.onShowRouting()
             },
             onShowDevices: { [weak self] in
                 self?.closePanel()

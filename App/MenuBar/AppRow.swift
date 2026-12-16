@@ -261,18 +261,20 @@ enum AppNames {
 enum AppIcons {
     private static var cache: [String: NSImage] = [:]
 
-    static func icon(for app: AppState) -> NSImage {
-        if let cached = cache[app.id] { return cached }
+    static func icon(for app: AppState) -> NSImage { icon(forBundle: app.id, mainPID: app.mainPID) }
+
+    static func icon(forBundle id: String, mainPID: Int32 = 0) -> NSImage {
+        if let cached = cache[id] { return cached }
         let icon: NSImage
-        if app.mainPID > 0, let running = NSRunningApplication(processIdentifier: app.mainPID)?.icon {
+        if mainPID > 0, let running = NSRunningApplication(processIdentifier: mainPID)?.icon {
             icon = running
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.id) {
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
             icon = NSWorkspace.shared.icon(forFile: url.path)
         } else {
             // Not cached: the app may be found once it runs.
             return NSWorkspace.shared.icon(for: .applicationBundle)
         }
-        cache[app.id] = icon
+        cache[id] = icon
         return icon
     }
 }

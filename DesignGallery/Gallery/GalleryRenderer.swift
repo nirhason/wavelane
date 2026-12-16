@@ -26,6 +26,20 @@ enum GalleryRenderer {
                 .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
             jobs.append((host(editor, appearance), folder.appendingPathComponent("gallery-\(name)-equalizer.png")))
         }
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for (editor, device) in [
+                (RoutingEditor.list, "stream"), (.cables, "stream"), (.matrix, "stream"),
+                (.list, "podcast"), (.cables, "podcast"), (.matrix, "podcast"), (.list, "recorder"),
+            ] {
+                let routing = SampleRouting(mixer: mixer, meters: meters)
+                routing.editor = editor
+                routing.selectedID = device
+                let view = RoutingWindowView(routing: routing).frame(width: 1000, height: 660)
+                    .environment(\.simulateReduceTransparency, true)
+                let file = "gallery-routing-\(name)-\(device)-\(editor.rawValue).png"
+                jobs.append((host(view, appearance, framed: false), folder.appendingPathComponent(file)))
+            }
+        }
         // Time for the meters to move.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             for (view, url) in jobs { write(view, to: url) }
@@ -33,9 +47,9 @@ enum GalleryRenderer {
         }
     }
 
-    private static func host(_ content: some View, _ appearance: NSAppearance.Name) -> NSView {
+    private static func host(_ content: some View, _ appearance: NSAppearance.Name, framed: Bool = true) -> NSView {
         let hosting = NSHostingView(rootView: content
-            .padding(24)
+            .padding(framed ? 24 : 0)
             .background(LinearGradient(
                 colors: [Color(red: 0.42, green: 0.55, blue: 0.78), Color(red: 0.78, green: 0.62, blue: 0.68)],
                 startPoint: .topLeading, endPoint: .bottomTrailing

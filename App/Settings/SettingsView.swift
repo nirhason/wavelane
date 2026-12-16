@@ -100,6 +100,41 @@ private struct GeneralPage: View {
             Text("Wavelane needs audio access to change an app's volume, and the second one to answer the keyboard's volume keys.")
                 .settingsNote()
         }
+        AudioDriverSection(state: model.snapshot.driver)
+    }
+}
+
+/// The only part of Wavelane that is installed outside the app itself.
+private struct AudioDriverSection: View {
+    let state: DriverState
+
+    private var status: String {
+        switch state {
+        case .missing: "Not installed"
+        case .notLoaded: "Waiting for a restart of the Mac"
+        case .outdated: "From another version"
+        case .ready: "Installed"
+        }
+    }
+
+    var body: some View {
+        Section {
+            LabeledContent("Audio driver", value: status)
+            HStack {
+                Spacer()
+                if state != .ready {
+                    Button(state == .outdated ? "Update…" : "Install…") { DriverPackage.install.open() }
+                }
+                if state != .missing {
+                    Button("Remove…") { DriverPackage.remove.open() }
+                }
+            }
+        } header: {
+            Text("Virtual Devices")
+        } footer: {
+            Text("The virtual devices of the Routing window live in an audio driver. The mixer works without it. Drag the app to the Trash and the driver stays, so remove it here first.")
+                .settingsNote()
+        }
     }
 }
 

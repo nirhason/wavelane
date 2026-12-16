@@ -9,6 +9,8 @@ struct MixerBackend: Sendable {
     var snapshots: @Sendable () -> AsyncStream<EngineSnapshot>
     /// Level meters, read around the engine; see `MeterBoard`.
     var meters: @Sendable () -> [String: MeterLevel]
+    /// The same for the virtual devices; see `MeterBoard.readRouting`.
+    var routingMeters: @Sendable () -> [String: MeterLevel] = { [:] }
 }
 
 extension MixerBackend {
@@ -17,7 +19,8 @@ extension MixerBackend {
             apply: { await engine.apply($0) },
             current: { await engine.currentSnapshot() },
             snapshots: { engine.snapshots },
-            meters: { engine.meters.read() }
+            meters: { engine.meters.read() },
+            routingMeters: { engine.meters.readRouting() }
         )
     }
 }
@@ -47,6 +50,8 @@ final class MixerModel {
 
     /// The panel's level meters; they run only while it is on screen.
     let meters: MeterModel
+    /// The routing window's; they run only while that is on screen.
+    let routingMeters: MeterModel
     let presets: SavedPresets
     let volumeKeys: VolumeKeys
     let shortcuts: Shortcuts
@@ -79,6 +84,7 @@ final class MixerModel {
         self.alertVolume = alertVolume ?? AlertVolume(store: .inMemory(0.4))
         self.hiddenDevices = hiddenDevices ?? HiddenDevices()
         meters = MeterModel(source: backend.meters)
+        routingMeters = MeterModel(source: backend.routingMeters)
         // One consumer, so commands reach the engine in the order they were sent.
         let (stream, continuation) = AsyncStream.makeStream(of: Request.self)
         commands = continuation
@@ -151,6 +157,13 @@ final class MixerModel {
     /// The outputs to offer where `used` is the one chosen now.
     func outputDevices(keeping used: DeviceUID?) -> [DeviceInfo] {
         hiddenDevices.offered(snapshot.devices.filter { $0.outputChannels > 0 }, keeping: used)
+    }
+
+    /// The outputs the whole Mac can play to: a virtual device that is closed
+    /// to other apps is not one of them.
+    func systemOutputs(keeping used: DeviceUID?) -> [DeviceInfo] {
+        let closed = Set(snapshot.virtualDevices.filter { !$0.isOpen }.map(\.uid))
+        return outputDevices(keeping: used).filter { !closed.contains($0.uid) || $0.uid == used }
     }
 
     /// The outputs that can play along with `first`: those offered, and any
