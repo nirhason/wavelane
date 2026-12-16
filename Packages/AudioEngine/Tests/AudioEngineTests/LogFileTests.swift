@@ -40,6 +40,16 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 2)
     }
 
+    @Test func itGoesOnAfterItsFolderIsThrownAway() throws {
+        let file = LogFile()
+        file.start(in: directory, heading: "run")
+        file.write("notice", "engine", "before")
+        file.flush()
+        try FileManager.default.removeItem(at: directory)
+        file.write("notice", "engine", "after")
+        #expect(file.contents().hasSuffix("[engine] after\n"))
+    }
+
     /// It is the user's alone.
     @Test func otherUsersCannotReadIt() throws {
         let file = LogFile()

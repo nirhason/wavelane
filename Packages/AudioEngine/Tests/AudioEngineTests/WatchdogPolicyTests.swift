@@ -63,6 +63,27 @@ import Testing
         #expect(silent(rebuildsSinceSound: 12, for: 1801) == .rebuild)
     }
 
+    /// Found 2026-12-16: 49 rebuilds in five hours, one at every pause.
+    @Test func aSessionThatHasCapturedSoundIsLeftAloneMuchLonger() {
+        func silent(for seconds: Double) -> WatchdogAction {
+            WatchdogPolicy.action(for: WatchdogObservation(
+                secondsSinceCallbacksAdvanced: 0.1, secondsSilentWhileAudioExpected: seconds,
+                rebuildsInLastMinute: 0, hasCapturedSound: true
+            ))
+        }
+        #expect(silent(for: 6) == .none)
+        #expect(silent(for: 599) == .none)
+        #expect(silent(for: 601) == .rebuild)
+    }
+
+    /// A stall is a fault whatever the session did before.
+    @Test func aStallIsRebuiltAlsoAfterSound() {
+        #expect(WatchdogPolicy.action(for: WatchdogObservation(
+            secondsSinceCallbacksAdvanced: 2, secondsSilentWhileAudioExpected: 2,
+            rebuildsInLastMinute: 0, hasCapturedSound: true
+        )) == .rebuild)
+    }
+
     @Test func silenceAloneNeverQuarantines() {
         #expect(action(0.1, 600, 3) == .none)
     }

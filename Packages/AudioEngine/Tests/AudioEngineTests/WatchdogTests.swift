@@ -178,12 +178,51 @@ import Testing
         #expect(rebuiltAt == [6, 66, 186])
     }
 
-    @Test func capturedSoundStartsTheSilenceCountAgain() async {
+    @Test func aSessionThatHasCapturedSoundIsRebuiltOnceThenEveryHalfHour() async {
         let (_, watchdog) = await make(policy: WatchdogPolicy.action(for:))
         await watchdog.tick()
-        let rebuiltAt = await silence(watchdog, from: 1, through: 140, sound: [100])
-        // Without the sound at 100 the third rebuild would wait until 186.
-        #expect(rebuiltAt == [6, 66, 126])
+        let rebuiltAt = await silence(watchdog, from: 1, through: 4_400, sound: [100])
+        #expect(rebuiltAt == [6, 66, 701, 2_501, 4_301])
+    }
+
+    /// Music with a pause every few minutes: what used to rebuild all day.
+    @Test func pausesBetweenSoundsRebuildNothing() async {
+        let (_, watchdog) = await make(policy: WatchdogPolicy.action(for:))
+        await watchdog.tick()
+        let sounds = Set((1...3_600).filter { $0 % 300 < 120 })
+        #expect(await silence(watchdog, from: 1, through: 3_600, sound: sounds).isEmpty)
+    }
+
+    /// A permission taken away while running looks like lasting silence.
+    @Test func lastingSilenceAfterSoundAsksForOnePermissionCheck() async {
+        let (_, watchdog) = await make(policy: WatchdogPolicy.action(for:))
+        await watchdog.tick()
+        var asked: [Int] = []
+        for second in 1...120 {
+            _ = await silence(watchdog, from: second, through: second, sound: [1, 60])
+            if await watchdog.wantsPermissionCheck { asked.append(second) }
+        }
+        #expect(asked == [32, 91])
+    }
+
+    /// A refused tap runs and delivers silence; it does not stall.
+    @Test func aStallAsksForNoPermissionCheck() async {
+        let (_, watchdog) = await make()
+        await watchdog.tick()
+        clock.advance(by: .seconds(2))
+        await watchdog.tick()
+        #expect(await watchdog.actedInLastTick)
+        #expect(await !watchdog.wantsPermissionCheck)
+    }
+
+    /// Hours asleep are not hours of silence.
+    @Test func startingOverForgetsHowLongItHasBeen() async {
+        let (_, watchdog) = await make()
+        await watchdog.tick()
+        clock.advance(by: .seconds(30_000))
+        await watchdog.startOver()
+        await watchdog.tick()
+        #expect(builder.makeCount == 1)
     }
 
     // MARK: What each kind of session should be hearing

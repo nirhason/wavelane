@@ -171,10 +171,133 @@ import Testing
         let hal = FakeHAL()
         let engine = await makeEngine(hal)       // must stay alive: its tasks hold it weakly
         let before = hal.snapshotCount
-        for _ in 1...10 { hal.send(.levelsChanged) }
+        for _ in 1...10 { hal.send(.processesChanged) }
         try await Task.sleep(for: .milliseconds(200))
-        #expect(hal.snapshotCount == before + 1)
+        // The first at once, the rest together.
+        #expect((1...2).contains(hal.snapshotCount - before))
         withExtendedLifetime(engine) {}
+    }
+
+    /// Looking at everything costs about 20 ms, and a slider being dragged
+    /// sends several of these a second.
+    @Test func aVolumeChangeReadsOnlyTheVolumes() async throws {
+        let hal = FakeHAL()
+        let engine = await makeEngine(hal)
+        let before = hal.snapshotCount
+        try hal.setHardwareLevel(0.9, deviceUID: "builtin", scope: .output)
+        hal.send(.levelsChanged)
+        #expect(await eventually { await engine.currentSnapshot().output.level == 0.9 })
+        await engine.apply(.setOutputLevel(0.3))
+        #expect(await engine.currentSnapshot().output.level == 0.3)
+        #expect(hal.snapshotCount == before)
+    }
+
+    /// An output the user moved to plays at full level until its session
+    /// runs, so the first event is not kept waiting.
+    @Test func theFirstEventAfterAQuietSpellIsAnsweredAtOnce() async throws {
+        let hal = FakeHAL()
+        var config = Config()
+        config.softwareVolume["dell"] = .init(level: 0.2, muted: false)
+        try ConfigStore(directory: directory).save(config)
+        let engine = Engine(
+            hal: hal, sessions: builder, store: ConfigStore(directory: directory),
+            now: { [clock] in clock.now }, debounce: .seconds(30),
+            watchdogInterval: nil, permissionProbe: { [probe] in await probe.run($0) }
+        )
+        await engine.start()
+        await engine.apply(.requestCapturePermission)
+        await engine.waitForProbe()
+        hal.simulateDefaultOutput("dell")
+        hal.send(.topologyChanged)
+        #expect(await eventually { builder.sessions.count == 1 })
+    }
+
+    /// A device caught halfway through appearing is looked at once more,
+    /// also when no further event comes.
+    @Test func aDeviceThatIsNotReadyAtTheFirstLookIsTriedAgain() async {
+        let hal = FakeHAL()
+        let engine = await makeEngine(hal)
+        await engine.apply(.selectDevice("dell", role: .output))
+        await engine.apply(.setOutputLevel(0.2))
+        await engine.apply(.selectDevice("builtin", role: .output))
+        builder.failWith(SessionError.unsupportedFormat("not ready"))
+        let attempts = builder.makeCount
+        hal.simulateDefaultOutput("dell")
+        hal.send(.topologyChanged)
+        #expect(await eventually { builder.makeCount == attempts + 1 })
+        builder.failWith(nil)
+        #expect(await eventually { await engine.currentSnapshot().softwareVolumeStatus == .running })
+    }
+
+    @Test func theSessionOfAChosenOutputRunsBeforeTheSoundMovesThere() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.2))
+        await engine.apply(.selectDevice("builtin", role: .output))
+        #expect(builder.makeCount == 1)
+        let runningAtTheSwitch = Counter()
+        hal.whenDefaultIsSet { [builder] in
+            if builder.sessions.count == 2, builder.sessions[1].stopCount == 0 { runningAtTheSwitch.increment() }
+        }
+        await engine.apply(.selectDevice("dell", role: .output))
+        #expect(runningAtTheSwitch.value == 1)
+        #expect(builder.makeCount == 2)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    /// The system may take a moment to move. The session made ready for the
+    /// new output waits for it, and goes if the move never comes.
+    @Test func aChosenOutputThatIsSlowToTakeOverKeepsItsSessionReady() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.2))
+        await engine.apply(.selectDevice("builtin", role: .output))
+        hal.simulateSlowSwitching(true)
+        await engine.apply(.selectDevice("dell", role: .output))
+        #expect(builder.sessions[1].stopCount == 0)
+        #expect(await engine.currentSnapshot().output.deviceUID == "builtin")
+        hal.simulateDefaultOutput("dell")
+        hal.send(.topologyChanged)
+        #expect(await eventually { await engine.currentSnapshot().softwareVolumeStatus == .running })
+        #expect(builder.makeCount == 2)
+
+        hal.simulateSlowSwitching(false)
+        await engine.apply(.selectDevice("builtin", role: .output))
+        hal.simulateSlowSwitching(true)
+        await engine.apply(.selectDevice("dell", role: .output))
+        #expect(builder.sessions[2].stopCount == 0)
+        clock.advance(by: Engine.expectedPeriod)
+        await engine.tick()
+        #expect(builder.sessions[2].stopCount == 1)
+    }
+
+    /// "The system gave no answer" used to be taken for "nothing is there".
+    @Test func aFailedLookAtTheSystemStopsNothing() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        hal.simulateFailingLooks(true)
+        let before = hal.snapshotCount
+        hal.send(.topologyChanged)
+        #expect(await eventually { hal.snapshotCount >= before + 2 })
+        await engine.tick()
+        #expect(builder.sessions[0].stopCount == 0)
+        #expect(await engine.currentSnapshot().output.deviceUID == "dell")
+        // And it is tried again soon, not at the next regular look.
+        hal.simulateFailingLooks(false)
+        hal.simulateDefaultOutput("builtin")
+        await engine.tick()
+        #expect(await engine.currentSnapshot().output.deviceUID == "builtin")
+    }
+
+    @Test func anEngineThatCouldNotLookAtTheStartLooksAgain() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        hal.simulateFailingLooks(true)
+        let engine = await makeEngine(hal)
+        #expect(await engine.currentSnapshot().devices.isEmpty)
+        hal.simulateFailingLooks(false)
+        await engine.tick()
+        #expect(await engine.currentSnapshot().devices.count == 3)
     }
 
     @Test func deniedPermissionProducesNoSpecAndReportsDenied() async {
@@ -214,7 +337,13 @@ import Testing
         clock.advance(by: .seconds(120))
         await engine.tick()
         await engine.waitForProbe()
-        #expect(probe.count == 1)
+        // Asked quietly a second time, in case the first answer was wrong,
+        // and then not again.
+        #expect(probe.count == 2)
+        clock.advance(by: .seconds(120))
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(probe.count == 2)
         #expect(builder.makeCount == 0)
     }
 
@@ -305,9 +434,66 @@ import Testing
         }
         await engine.waitForProbe()
         #expect(probe.recheckCount == 1)
+        #expect(await engine.currentSnapshot().capturePermission == .granted)
+        clock.advance(by: Engine.doubtPeriod)
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(probe.recheckCount == 2)
         #expect(await engine.currentSnapshot().capturePermission == .denied)
         #expect(await engine.currentSnapshot().softwareVolumeStatus == .inactive)
         #expect(builder.sessions.allSatisfy { $0.stopCount == 1 })
+    }
+
+    /// One wrong answer, on a busy Mac say, used to turn everything off
+    /// until the app was started again.
+    @Test func oneRefusalAloneChangesNothing() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        await otherAudioStarts(on: ["dell"], hal)
+        probe.result = .denied
+        await engine.tick()
+        for second in 1...6 {
+            clock.advance(by: .seconds(1))
+            builder.sessions.last?.report(callbacks: UInt64(second * 90), inputPeak: 0)
+            await engine.tick()
+        }
+        await engine.waitForProbe()
+        probe.result = .granted
+        clock.advance(by: Engine.doubtPeriod)
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(probe.recheckCount == 2)
+        #expect(await engine.currentSnapshot().capturePermission == .granted)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+        clock.advance(by: Engine.doubtPeriod)
+        await engine.tick()
+        await engine.waitForProbe()
+        #expect(probe.recheckCount == 2)
+    }
+
+    /// The user goes to System Settings, allows it, and opens the panel.
+    @Test func openingThePanelNoticesThatThePermissionWasGranted() async {
+        probe.result = .denied
+        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
+        await engine.apply(.setOutputLevel(0.4))
+        probe.result = .granted
+        clock.advance(by: Engine.probeSpacing)
+        await engine.apply(.setPanelOpen(true))
+        await engine.waitForProbe()
+        #expect(await engine.currentSnapshot().capturePermission == .granted)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    @Test func wakingNoticesThatThePermissionWasGranted() async {
+        probe.result = .denied
+        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
+        await engine.apply(.setOutputLevel(0.4))
+        await engine.apply(.systemWillSleep)
+        probe.result = .granted
+        await engine.apply(.systemDidWake)
+        await engine.waitForProbe()
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
     }
 
     @Test func aRecheckThatStillCapturesChangesNothing() async {
@@ -382,15 +568,37 @@ import Testing
         #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
     }
 
-    @Test func sleepStopsSessionsAndWakeRebuilds() async {
+    /// Stopped before the Mac is silent, a session lets whatever is playing
+    /// through at full level.
+    @Test func sleepLeavesTheSessionsAndWakeReplacesThem() async {
         let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
         await engine.apply(.setOutputLevel(0.4))
         await engine.apply(.systemWillSleep)
-        #expect(builder.sessions[0].stopCount == 1)
-        #expect(await engine.currentSnapshot().softwareVolumeStatus == .inactive)
+        #expect(builder.sessions[0].stopCount == 0)
+        builder.events.clear()
         await engine.apply(.systemDidWake)
-        #expect(builder.makeCount == 2)
+        #expect(builder.events.all == ["start deviceVolume:dell []", "stop deviceVolume:dell"])
         #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    @Test func aSessionThatCannotBeReplacedAfterSleepStays() async {
+        let engine = await makeEngine(FakeHAL(defaultOutput: "dell"))
+        await engine.apply(.setOutputLevel(0.4))
+        await engine.apply(.systemWillSleep)
+        builder.failWith(SessionError.unsupportedFormat("still waking"))
+        await engine.apply(.systemDidWake)
+        #expect(builder.sessions[0].stopCount == 0)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+    }
+
+    @Test func anOutputThatWentAwayDuringSleepLosesItsSession() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputLevel(0.4))
+        await engine.apply(.systemWillSleep)
+        hal.simulateDefaultOutput("builtin")
+        await engine.apply(.systemDidWake)
+        #expect(builder.sessions.map(\.stopCount) == [1])
     }
 
     @Test func eventsWhileAsleepDoNotRebuild() async throws {

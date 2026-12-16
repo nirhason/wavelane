@@ -169,8 +169,16 @@ public struct Config: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = try container.decode(Int.self, forKey: .version)
-        softwareVolume = try container.decodeIfPresent([DeviceUID: SoftwareVolume].self, forKey: .softwareVolume) ?? [:]
-        superVolumeKeysEnabled = try container.decodeIfPresent(Bool.self, forKey: .superVolumeKeysEnabled) ?? true
+        // An output's volume that cannot be read costs that output its
+        // volume, not the user everything else they have set.
+        var volumes: [DeviceUID: SoftwareVolume] = [:]
+        if let entries = try? container.nestedContainer(keyedBy: AnyKey.self, forKey: .softwareVolume) {
+            for key in entries.allKeys {
+                volumes[key.stringValue] = try? entries.decode(SoftwareVolume.self, forKey: key)
+            }
+        }
+        softwareVolume = volumes
+        superVolumeKeysEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .superVolumeKeysEnabled)) ?? true
         // One app's entry that cannot be read costs that entry, not the file.
         var decoded: [String: AppSettings] = [:]
         if let entries = try? container.nestedContainer(keyedBy: AnyKey.self, forKey: .apps) {
@@ -284,7 +292,11 @@ public final class ConfigStore: Sendable {
         let fileManager = FileManager.default
         for suffix in ["", "-2", "-3", "-4"] {
             let target = directory.appendingPathComponent("config.invalid-\(stamp)\(suffix).json")
-            if (try? fileManager.moveItem(at: fileURL, to: target)) != nil { return }
+            if (try? fileManager.moveItem(at: fileURL, to: target)) != nil {
+                Log.engine.error("the settings could not be read; set aside as \(target.lastPathComponent), starting with none")
+                return
+            }
         }
+        Log.engine.error("the settings could not be read, nor set aside")
     }
 }

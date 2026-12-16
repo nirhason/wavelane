@@ -23,6 +23,29 @@ import Testing
         hal.simulateDevices(devices)
         hal.send(.topologyChanged)
         #expect(await eventually { hal.snapshotCount > before })
+        // And the look that follows when things have settled.
+        try? await Task.sleep(for: .milliseconds(100))
+    }
+
+    /// An output that is back before things have settled was never gone.
+    @Test func anOutputThatFlickersSwitchesNothing() async throws {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let engine = Engine(
+            hal: hal, sessions: builder, store: ConfigStore(directory: directory),
+            now: { [clock] in clock.now }, debounce: .milliseconds(150), watchdogInterval: nil, ownPID: 1
+        )
+        await engine.start()
+        await engine.apply(.selectDevice("builtin", role: .output))
+        await engine.apply(.setOutputPriority(["dell", "builtin"]))
+        let calls = hal.defaultDeviceCalls.count
+        let before = hal.snapshotCount
+        hal.simulateDevices([FakeHAL.builtIn])
+        hal.send(.topologyChanged)
+        #expect(await eventually { hal.snapshotCount > before })
+        hal.simulateDevices([FakeHAL.builtIn, FakeHAL.dell])
+        hal.send(.topologyChanged)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(hal.defaultDeviceCalls.count == calls)
     }
 
     @Test func theOrderIsKeptAndShown() async {

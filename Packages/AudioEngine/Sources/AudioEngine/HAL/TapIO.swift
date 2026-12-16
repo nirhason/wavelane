@@ -155,6 +155,24 @@ final class TapIO: @unchecked Sendable {
         strip = nil
     }
 
+    #if DEBUG
+    /// Development builds only, for `AudioLab`'s "rest": stops IO and starts
+    /// it again, so that it waits for the next sound instead of running
+    /// through the silence. Not used by the engine: whether the first
+    /// moment of that sound is let through untouched has to be heard first.
+    func rest() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let strip, let ioProcID, running else { return }
+        AudioDeviceStop(aggregateID, ioProcID)
+        sc_strip_reset_gain(strip, 0)
+        running = false
+        try Self.check(AudioDeviceStart(aggregateID, ioProcID), "start IO again")
+        running = true
+        sc_strip_set_gain(strip, gain)
+    }
+    #endif
+
     func setGain(_ gain: Float) {
         lock.lock()
         defer { lock.unlock() }
@@ -241,8 +259,9 @@ final class TapIO: @unchecked Sendable {
     }
 
     /// Immediate, ordered teardown; safe to call twice. Fade out before this.
-    /// The strip is freed last: AudioDeviceStop does not return while a cycle
-    /// is still in the IOProc.
+    /// The strip is freed last, and a second later: AudioDeviceStop should
+    /// not return while a cycle is still in the IOProc, but a cycle that did
+    /// outlive it would otherwise write into freed memory.
     func stop() {
         lock.lock()
         defer { lock.unlock() }
@@ -254,7 +273,10 @@ final class TapIO: @unchecked Sendable {
             AudioHardwareDestroyAggregateDevice(aggregateID)
         }
         if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
-        if let strip { sc_strip_destroy(strip) }
+        if let strip {
+            nonisolated(unsafe) let spent = strip
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { sc_strip_destroy(spent) }
+        }
         running = false
         ioProcID = nil
         aggregateID = AudioObjectID(kAudioObjectUnknown)
