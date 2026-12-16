@@ -3,6 +3,8 @@ import AudioEngine
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static let log = LogChannel(category: "app")
+
     private var engine: Engine?
     private var model: MixerModel?
     private var statusItemController: StatusItemController?
@@ -59,6 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 model.presets.save("Evening", from: Tone(equalizerOn: true, bands: [3, 2, 1]))
                 model.send(.saveProfile("Work"))
                 model.send(.setOutputPriority(["max", "dell"]))
+                // A log of its own, so that a report has something to show.
+                LogFile.shared.start(
+                    in: FileManager.default.temporaryDirectory.appendingPathComponent("Wavelane sample log", isDirectory: true),
+                    heading: ProblemReport.facts().joined(separator: ", ")
+                )
+                Self.log.notice("sample data: no sound is touched")
                 settings.show(SettingsPage(rawValue: CommandLine.arguments[flag + 1]) ?? .general)
             }
             if CommandLine.arguments.contains("--show-menu") {
@@ -70,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Two launches in a row that did not get as far as running properly,
         // or the Option key held down now: start without touching any sound.
+        LogFile.shared.start(in: ProblemReport.logDirectory, heading: ProblemReport.facts().joined(separator: ", "))
         let launchGuard = LaunchGuard(directory: Engine.supportDirectory)
         let failedBefore = launchGuard.begin()
         let safeMode = failedBefore || NSEvent.modifierFlags.contains(.option)
@@ -121,6 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Quitting on purpose is not a failed launch, however soon it comes.
     func applicationWillTerminate(_ notification: Notification) {
         launchGuard?.markHealthy()
+        // A run without this line at its end did not end as it should.
+        Self.log.notice("quitting")
+        LogFile.shared.flush()
     }
 
     #if DEBUG

@@ -343,10 +343,10 @@ private struct PresetsPage: View {
 
 // MARK: About
 
-/// Where a donation is asked for, and the only place: never in the panel,
-/// and never by a message that comes up on its own.
+/// The only place that asks for a donation: never the panel, and never a
+/// message that comes up on its own.
 private struct AboutPage: View {
-    private static let sponsors = URL(string: "https://github.com/sponsors/nirhason")!
+    @State private var isReporting = false
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
@@ -361,13 +361,25 @@ private struct AboutPage: View {
         }
         Section {
             HStack {
+                Text("Something not working?")
+                Spacer()
+                Button("Report a Problem…") { isReporting = true }
+            }
+        } header: {
+            Text("Help")
+        } footer: {
+            Text("You see everything in the report first. Nothing is sent unless you send it.").settingsNote()
+        }
+        .sheet(isPresented: $isReporting) { ProblemReportView() }
+        Section {
+            HStack {
                 Label {
                     Text("Support Wavelane")
                 } icon: {
                     Image(systemName: "heart.fill").foregroundStyle(.pink)
                 }
                 Spacer()
-                Link("Donate…", destination: Self.sponsors)
+                Link("Donate…", destination: ProjectLinks.sponsors)
                     .buttonStyle(.bordered)
                     .accessibilityLabel("Donate through GitHub Sponsors")
             }

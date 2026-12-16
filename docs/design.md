@@ -292,6 +292,15 @@ The rules that define it:
   a button to GitHub Sponsors, the only place that asks for a donation). The
   menu keeps only
   "Settings…", "Profiles" and "Quit".
+- **The log and Report a Problem** (asked for by the owner, 2026-12-16). The
+  lines of the system log are kept in `~/Library/Logs/Wavelane` as well
+  (`LogFile`, two files of at most a megabyte), because an app can read back
+  from the system log only what it wrote since it started, and a report is
+  most needed after a crash. A run that does not end with "quitting" did not
+  end as it should. About has "Report a Problem…", which shows the whole
+  report, then opens a new issue on GitHub and shows the file in Finder for
+  the user to attach. The app sends nothing itself, and has no crash service:
+  it would need a server and the user's trust.
 - **Shortcuts** (`Shortcuts`). Option with the volume keys moves to the next
   or previous output or app: the HUD's list opens and the mark moves in it,
   as Command-Tab does. Shift-Option makes small steps, as in macOS. All are
