@@ -1,7 +1,8 @@
 import AppKit
 
 /// The menu-bar icon: a wave running between two lanes. The wave grows with
-/// the output volume and lies flat, under a slash, when muted.
+/// the output volume and lies flat, under a slash, when muted. A dot on its
+/// top right corner: an update waits.
 enum MenuBarSymbol {
     static let size = NSSize(width: 22, height: 18)
 
@@ -13,10 +14,10 @@ enum MenuBarSymbol {
     }
 
     @MainActor
-    static func image(level: Float, muted: Bool) -> NSImage {
+    static func image(level: Float, muted: Bool, dot: Bool = false) -> NSImage {
         let amplitude = amplitude(level: level, muted: muted)
         let image = NSImage(size: size, flipped: false) { bounds in
-            draw(in: bounds, amplitude: amplitude, muted: muted)
+            draw(in: bounds, amplitude: amplitude, muted: muted, dot: dot)
             return true
         }
         // Takes the menu bar's own colour, light or dark.
@@ -25,7 +26,7 @@ enum MenuBarSymbol {
         return image
     }
 
-    private static func draw(in bounds: NSRect, amplitude: Double, muted: Bool) {
+    private static func draw(in bounds: NSRect, amplitude: Double, muted: Bool, dot: Bool) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let whole = muted ? 0.85 : 1.0
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -69,6 +70,16 @@ enum MenuBarSymbol {
             slash.lineWidth = 1.6
             NSColor.black.withAlphaComponent(whole).setStroke()
             slash.stroke()
+        }
+
+        if dot {
+            let place = NSRect(x: bounds.maxX - 6.5, y: bounds.maxY - 6.5, width: 6, height: 6)
+            context.saveGState()
+            context.setBlendMode(.destinationOut)
+            NSBezierPath(ovalIn: place.insetBy(dx: -1.5, dy: -1.5)).fill()
+            context.restoreGState()
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: place).fill()
         }
     }
 }

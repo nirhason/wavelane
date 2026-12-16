@@ -12,6 +12,10 @@ packages:
     path: Packages/AudioCore
   AudioEngine:
     path: Packages/AudioEngine
+  # Updates. Exact, so that a release is built from what was tried.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.0
 targets:
   App:
     type: application
@@ -20,11 +24,24 @@ targets:
       - path: App
     dependencies:
       - package: AudioEngine
+      - package: Sparkle
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: $(SC_PRODUCT_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
+        # Updates; see docs/design.md, "Updates".
+        SUFeedURL: $(SC_UPDATE_FEED)
+        SUPublicEDKey: $(SC_UPDATE_PUBLIC_KEY)
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 86400
+        SUAllowsAutomaticUpdates: false
+        SUAllowsPackageUpdates: false
+        SUVerifyUpdateBeforeExtraction: true
+        SURequireSignedFeed: true
+        SURequireFeedBundleIdentifier: true
         NSAudioCaptureUsageDescription: Lets you control the volume, effects and routing of other apps' audio.
         NSMicrophoneUsageDescription: Lets you route microphones and other inputs into virtual audio devices.
     entitlements:
@@ -37,6 +54,12 @@ targets:
         # Fixed, so tests can import the app whatever the product is called.
         PRODUCT_MODULE_NAME: MenuBarApp
         PRODUCT_BUNDLE_IDENTIFIER: $(SC_BUNDLE_ID_PREFIX).app
+      configs:
+        # A development build must never replace itself with a released one.
+        Debug:
+          SC_UPDATE_FEED: ""
+        Release:
+          SC_UPDATE_FEED: https://github.com/$(SC_GITHUB_REPOSITORY)/releases/latest/download/appcast.xml
   AppTests:
     type: bundle.unit-test
     platform: macOS
@@ -44,6 +67,9 @@ targets:
       - path: AppTests
     dependencies:
       - target: App
+      # The app's own copy; the tests only link to it.
+      - package: Sparkle
+        embed: false
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

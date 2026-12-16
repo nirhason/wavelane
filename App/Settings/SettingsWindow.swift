@@ -35,6 +35,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func show(_ page: SettingsPage? = nil) {
         // It may have been changed in System Settings since.
         loginItem?.refresh()
+        model.updates?.refresh()
         if let page { navigation.page = page }
         let window = self.window ?? makeWindow()
         if !window.isVisible { window.center() }

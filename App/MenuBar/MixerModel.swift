@@ -50,6 +50,8 @@ final class MixerModel {
     let presets: SavedPresets
     let volumeKeys: VolumeKeys
     let shortcuts: Shortcuts
+    /// Nil in a build that cannot update itself.
+    var updates: Updates?
 
     /// The snapshot as the engine gave it; see `AppPresentation`.
     @ObservationIgnored private var engineSnapshot: EngineSnapshot?

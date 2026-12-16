@@ -4,6 +4,20 @@
 SC_PRODUCT_NAME = Wavelane
 SC_BUNDLE_ID_PREFIX = dev.wavelane
 
+// The GitHub repository as owner/name. Empty until it exists; while it is,
+// the app has no updates and Scripts/release.sh refuses to make a release.
+SC_GITHUB_REPOSITORY =
+
+// The version people see, and the build number that says which of two is
+// newer. `Scripts/release.sh --set-version 1.1` changes both.
+MARKETING_VERSION = 1.0
+CURRENT_PROJECT_VERSION = 1
+
+// Checks that an update was signed by us. The private half is in the owner's
+// Keychain (account dev.wavelane.app) and belongs nowhere else. In a key,
+// write // as /$()/ or the rest of the line is a comment.
+SC_UPDATE_PUBLIC_KEY = mTHEAol4Jibb8024HcKRT7sdoamO2G5lNVhUWtxZSK4=
+
 MACOSX_DEPLOYMENT_TARGET = 26.0
 ARCHS = arm64
 SWIFT_VERSION = 6.0

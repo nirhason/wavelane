@@ -12,6 +12,10 @@ struct SettingsMenu: View {
     private var snapshot: EngineSnapshot { model.snapshot }
 
     var body: some View {
+        if let updates = model.updates, let version = updates.waiting {
+            Button("Update to \(version.name)…") { updates.check() }
+            Divider()
+        }
         Button("Settings…", action: onShowSettings)
             .keyboardShortcut(",")
         profiles
