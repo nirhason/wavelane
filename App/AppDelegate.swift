@@ -134,12 +134,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Development aid: show the volume HUD for a screenshot.
         if CommandLine.arguments.contains("--show-hud") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [hud] in
-                hud.show(level: 0.578125, muted: false, deviceName: "DELL U2723QE")
-                if let screen = NSScreen.main?.frame {
-                    let top = (NSScreen.screens.first?.frame.height ?? 0) - (screen.minY + VolumeHUD.bottomOffset + VolumeHUDView.size.height)
-                    print("hud \(Int(screen.midX - VolumeHUDView.size.width / 2)),\(Int(top)),\(Int(VolumeHUDView.size.width)),\(Int(VolumeHUDView.size.height))")
-                    fflush(stdout)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+                let hud = self.hud
+                guard let model = self.model else { return }
+                hud.follow(model)
+                hud.press(.volumeDown(fine: true))
+                // Each press of a key on a real keyboard, as a letter typed
+                // on standard input: u, d or m.
+                FileHandle.standardInput.readabilityHandler = { handle in
+                    let typed = String(decoding: handle.availableData, as: UTF8.self)
+                    if typed.isEmpty { handle.readabilityHandler = nil }
+                    Task { @MainActor in
+                        for key in typed {
+                            switch key {
+                            case "u": hud.press(.volumeUp(fine: false))
+                            case "d": hud.press(.volumeDown(fine: false))
+                            case "m": hud.press(.mute)
+                            default: break
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -160,15 +174,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     private func startMediaKeys(model: MixerModel) {
+        hud.follow(model)
         let hud = self.hud
         let tap = MediaKeyTap(
-            shouldIntercept: { [weak model] in model.map { MediaKeyPolicy.shouldIntercept($0.snapshot) } ?? false },
-            handle: { [weak model] action in
-                model?.send(MediaKeyPolicy.command(for: action)) { snapshot in
-                    let name = snapshot.devices.first { $0.uid == snapshot.output.deviceUID }?.name ?? "Output"
-                    hud.show(level: snapshot.output.level, muted: snapshot.output.muted, deviceName: name)
-                }
-            }
+            shouldIntercept: { [weak model] in model.map {
+                MediaKeyPolicy.shouldIntercept($0.snapshot, target: $0.volumeKeys.target(in: $0.snapshot))
+            } ?? false },
+            handle: { hud.press($0) }
         )
         mediaKeys = tap
         tap.syncWithPermission()

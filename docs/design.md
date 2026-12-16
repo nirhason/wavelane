@@ -333,7 +333,21 @@ The rules that define it:
   "Try Again"). Waiting is a spinner and a sentence on the "Apps" caption
   line ("Waiting for audio access…").
 - **HUD.** A glass capsule, 250 × 56: speaker symbol, device name, one thin
-  bar. No number.
+  bar. No number, except above 100%. A click on it opens a list over it of
+  what else the volume keys can control: the other outputs, and the apps
+  that are playing (asked for by the owner, 2026-12-16). The capsule then
+  shows what was chosen, an app by its icon. It stays while the pointer is on
+  it, and five seconds after a choice. It never takes the keyboard.
+- **What the volume keys control** (`VolumeKeys`). The output in use, unless
+  something else was chosen. The choice ends when the HUD goes away or, with
+  "Last Used" in the menu's "Volume Keys Control", stays, also after another
+  launch; while it cannot be controlled (unplugged, quit) the keys go back to
+  the output in use. Wavelane therefore takes the keys on outputs with
+  hardware volume too, which it left to macOS before. The keys stop at 100%
+  for an app: a boost is chosen in the panel. An output in software volume
+  that is not in use is offered only while an app is sent to it, for nothing
+  else there would answer. Muting one takes its level to nothing and back,
+  since a stored mute is heard only on the output in use.
 - **App icon.** A white wave running between two lanes, on blue glass
   (`ClearIcon`).
 - **Menu-bar symbol.** The same wave between two lines, drawn as a template

@@ -42,10 +42,13 @@ enum PanelRenderer {
             short.maxListHeight = 200
             let scrolled = sheet(MixerView(model: model, layout: short, showHidden: true), radius: Glass.panelCornerRadius)
             jobs.append((host(scrolled, appearance, &windows), folder.appendingPathComponent("panel-\(name)-short.png")))
+            // The volume display, with its list open. Real glass does not
+            // show in these pictures, so both stand on one plain sheet.
             let state = VolumeHUDState()
-            state.level = 0.578125
-            state.deviceName = "DELL U2723QE"
-            let hud = sheet(VolumeHUDView(state: state), radius: VolumeHUDView.size.height / 2)
+            state.isChoosing = true
+            let hud = sheet(
+                VolumeHUDView(model: model, state: state, onToggleList: {}, onChoose: { _ in }), radius: 28
+            )
             jobs.append((host(hud, appearance, &windows), folder.appendingPathComponent("hud-\(name).png")))
             jobs.append((host(symbols, appearance, &windows), folder.appendingPathComponent("symbols-\(name).png")))
         }

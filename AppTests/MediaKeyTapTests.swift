@@ -38,10 +38,16 @@ import Testing
         )
     }
 
-    @Test func keysAreTakenOnlyForWorkingSoftwareVolume() {
+    @Test func keysAreTakenWhereverAPressDoesSomething() {
         #expect(MediaKeyPolicy.shouldIntercept(snapshot(control: .software)))
         #expect(MediaKeyPolicy.shouldIntercept(snapshot(control: .software, permission: .notRequested, status: .inactive)))
-        #expect(!MediaKeyPolicy.shouldIntercept(snapshot(control: .hardware)))
+        // Ours on an output with a volume of its own too (the owner,
+        // 2026-12-16), or nothing else could be chosen there.
+        #expect(MediaKeyPolicy.shouldIntercept(snapshot(control: .hardware)))
+        #expect(MediaKeyPolicy.shouldIntercept(snapshot(control: .hardware, permission: .denied)))
+        var safe = snapshot(control: .hardware)
+        safe.safeMode = true
+        #expect(!MediaKeyPolicy.shouldIntercept(safe))
         #expect(!MediaKeyPolicy.shouldIntercept(snapshot(control: .unavailable)))
         #expect(!MediaKeyPolicy.shouldIntercept(snapshot(control: .software, keysEnabled: false)))
         #expect(!MediaKeyPolicy.shouldIntercept(snapshot(control: .software, permission: .denied)))
@@ -52,9 +58,10 @@ import Testing
     }
 
     @Test func actionsMapToEngineCommands() {
-        #expect(MediaKeyPolicy.command(for: .volumeUp(fine: false)) == .stepOutputLevel(1, fine: false))
-        #expect(MediaKeyPolicy.command(for: .volumeDown(fine: true)) == .stepOutputLevel(-1, fine: true))
-        #expect(MediaKeyPolicy.command(for: .mute) == .toggleOutputMute)
+        let now = snapshot(control: .software)
+        #expect(MediaKeyPolicy.command(for: .volumeUp(fine: false), in: now) == .stepOutputLevel(1, fine: false))
+        #expect(MediaKeyPolicy.command(for: .volumeDown(fine: true), in: now) == .stepOutputLevel(-1, fine: true))
+        #expect(MediaKeyPolicy.command(for: .mute, in: now) == .toggleOutputMute)
     }
 
     @Test func statusSymbolHasFourStepsPlusMuted() {

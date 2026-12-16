@@ -1,0 +1,186 @@
+import AppKit
+import AudioEngine
+import Foundation
+@testable import MenuBarApp
+import Testing
+
+@MainActor @Suite struct VolumeKeysTests {
+    private func device(_ uid: String, hardware: Bool) -> DeviceInfo {
+        DeviceInfo(uid: uid, name: uid.uppercased(), transport: .usb, outputChannels: 2, inputChannels: 0, sampleRate: 48_000,
+                   hasHardwareOutputVolume: hardware, hasHardwareInputVolume: false, isAlive: true)
+    }
+
+    private func app(
+        _ id: String, volume: Float = 1, playing: Bool = true, present: Bool = true, hidden: Bool = false,
+        exclusion: ExclusionReason? = nil, status: SessionStatus = .inactive, output: DeviceUID? = nil
+    ) -> AppState {
+        AppState(id: id, name: id, mainPID: 0, volume: volume, muted: false, pinned: false, hidden: hidden,
+                 exclusion: exclusion, isPlaying: playing, isPresent: present, status: status,
+                 isControllable: true, outputDeviceUID: output)
+    }
+
+    private func snapshot(_ apps: [AppState], permission: CapturePermission = .granted) -> EngineSnapshot {
+        var result = EngineSnapshot(
+            devices: [device("dell", hardware: false), device("dac", hardware: true), device("tv", hardware: false)],
+            output: EndpointState(deviceUID: "dell", level: 0.5, muted: false, control: .software),
+            input: EndpointState(deviceUID: nil, level: 0, muted: false, control: .unavailable),
+            systemOutputUID: nil, capturePermission: permission, softwareVolumeStatus: .running,
+            superVolumeKeysEnabled: true, apps: apps
+        )
+        result.outputVolumes = [
+            EndpointState(deviceUID: "dell", level: 0.5, muted: false, control: .software),
+            EndpointState(deviceUID: "dac", level: 0.3, muted: false, control: .hardware),
+            EndpointState(deviceUID: "tv", level: 1, muted: false, control: .software),
+        ]
+        return result
+    }
+
+    private func withDefaults(_ body: (UserDefaults) throws -> Void) throws {
+        let suite = "VolumeKeysTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try body(defaults)
+    }
+
+    @Test func aChoiceEndsWithTheDisplayUnlessItIsToStay() {
+        let keys = VolumeKeys()
+        let now = snapshot([app("music")])
+        #expect(keys.target(in: now) == .mainOutput)
+        keys.choose(.app("music"))
+        #expect(keys.target(in: now) == .app("music"))
+        keys.displayClosed()
+        #expect(keys.target(in: now) == .mainOutput)
+
+        keys.staysWithLast = true
+        keys.choose(.output("dac"))
+        keys.displayClosed()
+        #expect(keys.target(in: now) == .output("dac"))
+        keys.staysWithLast = false
+        #expect(keys.target(in: now) == .mainOutput)
+    }
+
+    @Test func theLastChoiceIsThereAfterAnotherLaunch() throws {
+        try withDefaults { defaults in
+            let keys = VolumeKeys(defaults: defaults)
+            #expect(!keys.staysWithLast)
+            keys.staysWithLast = true
+            keys.choose(.app("music"))
+            let later = VolumeKeys(defaults: defaults)
+            #expect(later.staysWithLast)
+            #expect(later.chosen == .app("music"))
+        }
+    }
+
+    /// Headphones that were unplugged, an app that quit: the keys still work.
+    @Test func whatIsGoneGivesTheKeysBackUntilItReturns() {
+        let keys = VolumeKeys()
+        keys.staysWithLast = true
+        keys.choose(.app("music"))
+        #expect(keys.target(in: snapshot([])) == .mainOutput)
+        #expect(keys.target(in: snapshot([app("music", present: false)])) == .mainOutput)
+        #expect(keys.target(in: snapshot([app("music", playing: false)])) == .app("music"))
+        keys.choose(.output("gone"))
+        #expect(keys.target(in: snapshot([])) == .mainOutput)
+        // The output in use is the main one, by whatever name it was chosen.
+        keys.choose(.output("dell"))
+        #expect(keys.target(in: snapshot([])) == .mainOutput)
+    }
+
+    /// An output in software volume is turned down only for the apps that
+    /// were sent to it, so without one a press would do nothing.
+    @Test func onlyOutputsThatAnswerAreOffered() {
+        #expect(VolumeKeys.outputs(in: snapshot([])) == [.mainOutput, .output("dac")])
+        #expect(VolumeKeys.outputs(in: snapshot([app("music", output: "tv")])) == [.mainOutput, .output("dac"), .output("tv")])
+        #expect(VolumeKeys.outputs(in: snapshot([app("music", output: "tv")], permission: .denied)) == [.mainOutput, .output("dac")])
+    }
+
+    @Test func onlyAppsThatPlayAndAnswerAreOffered() {
+        let now = snapshot([
+            app("music"), app("paused", playing: false), app("zoom", exclusion: .conferencing), app("hidden", hidden: true),
+            app("broken", status: .quarantined(reason: "x")),
+        ])
+        #expect(VolumeKeys.apps(in: now, chosen: .mainOutput).map(\.id) == ["music"])
+        #expect(VolumeKeys.apps(in: now, chosen: .app("paused")).map(\.id) == ["music", "paused"])
+        #expect(VolumeKeys.apps(in: snapshot([app("music")], permission: .denied), chosen: .mainOutput).isEmpty)
+    }
+
+    @Test func theKeysStopAtAHundredPercent() {
+        #expect(VolumeKeys.stepped(0.5, by: 1, fine: false) == 0.5625)
+        #expect(VolumeKeys.stepped(0.99, by: 1, fine: false) == 1)
+        #expect(VolumeKeys.stepped(1, by: 1, fine: false) == 1)
+        #expect(VolumeKeys.stepped(0.02, by: -1, fine: false) == 0)
+        // Boosted in the panel: not further up, and down through 100%.
+        #expect(VolumeKeys.stepped(2.5, by: 1, fine: false) == 2.5)
+        #expect(VolumeKeys.stepped(2.5, by: -1, fine: false) == 2.25)
+        #expect(VolumeKeys.stepped(1.1, by: -1, fine: false) == 1)
+    }
+
+    @Test func eachTargetHasItsOwnCommands() {
+        let now = snapshot([app("music", volume: 0.5)])
+        #expect(MediaKeyPolicy.command(for: .volumeUp(fine: true), target: .output("dac"), in: now) == .stepVolume(of: "dac", 1, fine: true))
+        #expect(MediaKeyPolicy.command(for: .mute, target: .output("dac"), in: now) == .toggleMute(of: "dac"))
+        #expect(MediaKeyPolicy.command(for: .volumeDown(fine: false), target: .app("music"), in: now) == .setAppVolume("music", 0.4375))
+        #expect(MediaKeyPolicy.command(for: .mute, target: .app("music"), in: now) == .setAppMuted("music", true))
+        #expect(VolumeKeys.reading(of: .output("dac"), in: now) == VolumeKeyReading(name: "DAC", level: 0.3, muted: false))
+    }
+
+    /// With our own volume not working, the keys still turn an app down.
+    @Test func aChosenTargetTakesTheKeysWhateverTheOutputIs() {
+        var now = snapshot([app("music")])
+        now.output.control = .unavailable
+        #expect(!MediaKeyPolicy.shouldIntercept(now))
+        #expect(MediaKeyPolicy.shouldIntercept(now, target: .app("music")))
+    }
+}
+
+/// Real clicks on the display, which never becomes the key window.
+@MainActor @Suite struct VolumeDisplayClickTests {
+    private func click(_ panel: NSPanel, above bottom: CGFloat) throws {
+        let point = NSPoint(x: panel.frame.width / 2, y: bottom)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            panel.sendEvent(try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            )))
+        }
+    }
+
+    private func wait(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<200 {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
+    }
+
+    @Test func aClickOpensTheListAndAnotherChooses() async throws {
+        let model = MixerModel(backend: SampleEngine().backend)
+        #expect(await wait { !model.snapshot.apps.isEmpty })
+        let hud = VolumeHUD()
+        hud.follow(model)
+        hud.press(.volumeDown(fine: false))
+        #expect(await wait { hud.panel?.isVisible == true })
+        let panel = try #require(hud.panel)
+        defer { panel.orderOut(nil) }
+        #expect(!panel.isKeyWindow)
+        let closedHeight = panel.frame.height
+        let pillMiddle = Glass.shadowRoom + VolumeHUDView.size.height / 2
+
+        try click(panel, above: pillMiddle)
+        #expect(await wait { hud.state.isChoosing })
+        #expect(panel.frame.height > closedHeight)
+
+        // The list's last row: the last app that is playing.
+        let wanted = try #require(VolumeKeys.apps(in: model.snapshot, chosen: .mainOutput).last)
+        try click(panel, above: Glass.shadowRoom + VolumeHUDView.size.height + VolumeHUDView.listGap + 20)
+        #expect(await wait { model.volumeKeys.chosen == .app(wanted.id) })
+        #expect(!hud.state.isChoosing)
+        #expect(await wait { panel.frame.height == closedHeight })
+
+        // The next press is for the app, and leaves the output as it is.
+        let output = model.snapshot.output
+        hud.press(.volumeDown(fine: false))
+        #expect(await wait { model.snapshot.apps.first { $0.id == wanted.id }?.volume ?? 9 < wanted.volume })
+        #expect(model.snapshot.output == output)
+    }
+}

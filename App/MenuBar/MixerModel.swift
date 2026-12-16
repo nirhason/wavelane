@@ -48,6 +48,7 @@ final class MixerModel {
     /// The panel's level meters; they run only while it is on screen.
     let meters: MeterModel
     let presets: SavedPresets
+    let volumeKeys: VolumeKeys
 
     /// The snapshot as the engine gave it; see `AppPresentation`.
     @ObservationIgnored private var engineSnapshot: EngineSnapshot?
@@ -55,14 +56,18 @@ final class MixerModel {
 
     convenience init(engine: Engine) {
         self.init(
-            backend: MixerBackend(engine: engine), runningApps: RunningApps(), presets: SavedPresets(defaults: .standard)
+            backend: MixerBackend(engine: engine), runningApps: RunningApps(), presets: SavedPresets(defaults: .standard),
+            volumeKeys: VolumeKeys(defaults: .standard)
         )
     }
 
     /// Without `runningApps`, an app is open when the engine says so.
-    init(backend: MixerBackend, runningApps: RunningApps? = nil, presets: SavedPresets? = nil) {
+    init(
+        backend: MixerBackend, runningApps: RunningApps? = nil, presets: SavedPresets? = nil, volumeKeys: VolumeKeys? = nil
+    ) {
         self.runningApps = runningApps
         self.presets = presets ?? SavedPresets()
+        self.volumeKeys = volumeKeys ?? VolumeKeys()
         meters = MeterModel(source: backend.meters)
         // One consumer, so commands reach the engine in the order they were sent.
         let (stream, continuation) = AsyncStream.makeStream(of: Request.self)

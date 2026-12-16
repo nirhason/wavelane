@@ -65,6 +65,9 @@ final class SampleEngine: @unchecked Sendable {
             safeMode: safeMode
         )
         snapshot.outputToneAvailable = !safeMode
+        snapshot.outputVolumes = devices.filter { $0.outputChannels > 0 }.map {
+            EndpointState(deviceUID: $0.uid, level: 0.5, muted: false, control: $0.hasHardwareOutputVolume ? .hardware : .software)
+        }
         snapshot.outputTone = Tone(equalizerOn: true, bands: [3, 2, 1, 0, 0, 0, 0, 1, 2, 2])
     }
 
@@ -106,6 +109,12 @@ final class SampleEngine: @unchecked Sendable {
             case let .stepOutputLevel(steps, fine):
                 snapshot.output.level = min(1, max(0, snapshot.output.level + Float(steps) / (fine ? 64 : 16)))
             case .toggleOutputMute: snapshot.output.muted.toggle()
+            case let .stepVolume(uid, steps, fine):
+                changeOutput(uid) {
+                    $0.level = min(1, max(0, $0.level + Float(steps) / (fine ? 64 : 16)))
+                    $0.muted = false
+                }
+            case let .toggleMute(uid): changeOutput(uid) { $0.muted.toggle() }
             case let .setInputLevel(level): snapshot.input.level = min(1, max(0, level))
             case let .setInputMuted(muted): snapshot.input.muted = muted
             case let .setAppVolume(id, volume):
@@ -133,6 +142,12 @@ final class SampleEngine: @unchecked Sendable {
             }
             if snapshot != before { listeners.forEach { $0.yield(snapshot) } }
         }
+    }
+
+    /// Call with the lock held.
+    private func changeOutput(_ uid: DeviceUID, _ edit: (inout EndpointState) -> Void) {
+        guard let index = snapshot.outputVolumes.firstIndex(where: { $0.deviceUID == uid }) else { return }
+        edit(&snapshot.outputVolumes[index])
     }
 
     /// Call with the lock held.

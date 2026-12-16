@@ -15,6 +15,7 @@ struct SettingsMenu: View {
     var body: some View {
         profiles
         preferredOutputs
+        volumeKeys
         Button("Permissions…", action: onShowPermissions)
         if let loginItem {
             Toggle("Open at Login", isOn: Binding(
@@ -48,6 +49,21 @@ struct SettingsMenu: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Whether a choice made from the volume display lasts.
+    private var volumeKeys: some View {
+        Menu("Volume Keys Control") {
+            Picker("Volume Keys Control", selection: Binding(
+                get: { model.volumeKeys.staysWithLast },
+                set: { model.volumeKeys.staysWithLast = $0 }
+            )) {
+                Text("Main Output").tag(false)
+                Text("Last Used").tag(true)
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
         }
     }
 
