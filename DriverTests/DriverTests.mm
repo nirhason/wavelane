@@ -267,6 +267,7 @@ static NSString *const kUs = @"dev.wavelane.app";
 - (void)testANewNameAndDoorKeepTheDevice {
     AudioObjectID device = [self oneDevice:Device(@"a", @"One", 2, NO)];
     XCTAssertEqual([self number:kAudioDevicePropertyDeviceCanBeDefaultDevice of:device scope:kAudioObjectPropertyScopeOutput], 0u);
+    XCTAssertEqual([self number:kAudioDevicePropertyDeviceCanBeDefaultDevice of:device scope:kAudioObjectPropertyScopeInput], 1u);
     [self setList:@[Device(@"a", @"Two", 2, YES)]];
     [self waitUntil:^{ return (BOOL)([self number:kAudioDevicePropertyDeviceCanBeDefaultDevice of:device scope:kAudioObjectPropertyScopeOutput] == 1); }];
     XCTAssertEqualObjects([self string:kAudioObjectPropertyName of:device], @"Two");

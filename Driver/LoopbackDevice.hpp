@@ -46,6 +46,12 @@ public:
 
     LoopbackRing& Ring() { return ring_; }
 
+    /// Anybody may record from it: as a microphone it can always be the
+    /// Mac's default, and as a speaker only while it is open.
+    OSStatus GetPropertyData(AudioObjectID objectID, pid_t clientPID, const AudioObjectPropertyAddress* address,
+        UInt32 qualifierDataSize, const void* qualifierData, UInt32 inDataSize, UInt32* outDataSize,
+        void* outData) const override;
+
 protected:
     OSStatus WillDoIOOperationImpl(UInt32 clientID, UInt32 operationID,
         Boolean* outWillDo, Boolean* outWillDoInPlace) override;

@@ -121,6 +121,20 @@ void LoopbackDevice::Update(const std::string& name, bool open)
     SetCanBeDefaultDevice(open);
 }
 
+OSStatus LoopbackDevice::GetPropertyData(AudioObjectID objectID, pid_t clientPID,
+    const AudioObjectPropertyAddress* address, UInt32 qualifierDataSize, const void* qualifierData, UInt32 inDataSize,
+    UInt32* outDataSize, void* outData) const
+{
+    const OSStatus status = aspl::Device::GetPropertyData(
+        objectID, clientPID, address, qualifierDataSize, qualifierData, inDataSize, outDataSize, outData);
+    if (status == kAudioHardwareNoError && address && outData && objectID == GetID()
+        && address->mSelector == kAudioDevicePropertyDeviceCanBeDefaultDevice
+        && address->mScope == kAudioObjectPropertyScopeInput) {
+        *static_cast<UInt32*>(outData) = 1;
+    }
+    return status;
+}
+
 std::string LoopbackDevice::GetName() const
 {
     std::lock_guard<std::mutex> lock(nameMutex_);
