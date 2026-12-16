@@ -93,6 +93,11 @@ final class FakeSession: RunningSession, @unchecked Sendable {
         lock.withLock { current.outputTone = tone; outputTones.append(tone) }
     }
 
+    func setCorrection(_ correction: HeadphoneCorrection?) {
+        lock.withLock { current.correction = correction }
+        events?.add("correction \(current.subject) \(correction?.name ?? "none")")
+    }
+
     func health() -> SessionHealth {
         lock.withLock { SessionHealth(callbacks: fakeCallbacks, inputPeak: fakePeak, nanGuardHits: 0) }
     }

@@ -45,6 +45,13 @@ public final class TapSession: RunningSession, @unchecked Sendable {
         io.setOutputTone(tone)
     }
 
+    public func setCorrection(_ correction: HeadphoneCorrection?) {
+        lock.lock()
+        current.correction = correction
+        lock.unlock()
+        io.setCorrection(correction)
+    }
+
     /// Edits the running tap's process list (spike 8: no gap in the audio).
     /// A process that has exited since the list was made is left out.
     ///
@@ -125,6 +132,7 @@ public struct SystemSessionBuilder: SessionBuilding {
         io.setGain(spec.gain)
         io.setTone(spec.tone)
         io.setOutputTone(spec.outputTone)
+        io.setCorrection(spec.correction)
         do {
             try io.start()
         } catch {

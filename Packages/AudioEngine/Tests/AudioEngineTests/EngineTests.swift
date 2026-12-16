@@ -36,7 +36,7 @@ import Testing
     }
 
     @Test func reportsTheLinkedCoreABI() async {
-        #expect(await makeEngine(FakeHAL()).coreABIVersion == 5)
+        #expect(await makeEngine(FakeHAL()).coreABIVersion == 6)
     }
 
     @Test func firstSnapshotReflectsTheHAL() async {

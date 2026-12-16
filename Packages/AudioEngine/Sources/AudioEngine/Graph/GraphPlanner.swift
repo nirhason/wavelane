@@ -23,7 +23,7 @@ public enum GraphPlanner {
     ) -> [SessionSpec] {
         // Untouched audio is never captured: full level, unmuted and with
         // no tone of its own, the output in use plans nothing.
-        var deviceSession: (device: DeviceInfo, gain: Float, tone: Tone)?
+        var deviceSession: (device: DeviceInfo, gain: Float, tone: Tone, correction: HeadphoneCorrection?)?
         if let device = snapshot.device(snapshot.defaultOutput), device.supportsOutputTone {
             var gain: Float?
             if device.supportsSoftwareVolume, let volume = config.softwareVolume[device.uid],
@@ -31,8 +31,9 @@ public enum GraphPlanner {
                 gain = volume.muted ? 0 : VolumeTaper.gain(forSlider: volume.level)
             }
             let tone = outputTone(of: device, config: config)
-            if gain != nil || !tone.isFlat || keepingOutputs.contains(device.uid) {
-                deviceSession = (device, gain ?? 1, tone)
+            let correction = correction(of: device, config: config)
+            if gain != nil || !tone.isFlat || correction != nil || keepingOutputs.contains(device.uid) {
+                deviceSession = (device, gain ?? 1, tone, correction)
             }
         }
 
@@ -71,11 +72,13 @@ public enum GraphPlanner {
                 // else would, and on the output in use, whose own tap the
                 // strip takes the app out of.
                 var toneOfOutput = Tone()
+                var correctionOfOutput: HeadphoneCorrection?
                 if let target {
                     // Nothing else turns the app down on the output it was
                     // sent to: the strip applies that output's own volume.
                     gain *= softwareGain(of: target, config: config, inUse: target.uid == snapshot.defaultOutput)
                     toneOfOutput = outputTone(of: target, config: config)
+                    correctionOfOutput = correction(of: target, config: config)
                 } else if device.uid == snapshot.defaultOutput {
                     if let deviceSession, deviceSession.device.uid == device.uid {
                         // The strip takes the app out of the output's own tap,
@@ -83,11 +86,12 @@ public enum GraphPlanner {
                         gain *= deviceSession.gain
                     }
                     toneOfOutput = outputTone(of: device, config: config)
+                    correctionOfOutput = correction(of: device, config: config)
                 }
                 strips.append(SessionSpec(
                     kind: .app, deviceUID: device.uid, sampleRate: device.sampleRate, gain: gain,
                     appID: group.bundleID, processes: group.pids, tone: settings.tone.applied,
-                    outputTone: toneOfOutput
+                    outputTone: toneOfOutput, correction: correctionOfOutput
                 ))
             } else if panelOpen, group.isApp, group.isPlaying, meters.count < meterLimit {
                 meters.append(SessionSpec(
@@ -102,7 +106,8 @@ public enum GraphPlanner {
             specs.append(SessionSpec(
                 kind: .deviceVolume, deviceUID: deviceSession.device.uid,
                 sampleRate: deviceSession.device.sampleRate, gain: deviceSession.gain,
-                processes: leftOutOfDeviceTap.sorted(), outputTone: deviceSession.tone
+                processes: leftOutOfDeviceTap.sorted(), outputTone: deviceSession.tone,
+                correction: deviceSession.correction
             ))
         }
         return specs
@@ -128,6 +133,12 @@ public enum GraphPlanner {
     static func outputTone(of device: DeviceInfo, config: Config) -> Tone {
         guard device.supportsOutputTone else { return Tone() }
         return config.outputTone[device.uid]?.applied ?? Tone()
+    }
+
+    /// The correction of an output, when there is one to hear.
+    static func correction(of device: DeviceInfo, config: Config) -> HeadphoneCorrection? {
+        guard device.supportsOutputTone, let correction = config.corrections[device.uid], correction.isHeard else { return nil }
+        return correction
     }
 
     /// Whether the app is left alone: the user's own answer when there is

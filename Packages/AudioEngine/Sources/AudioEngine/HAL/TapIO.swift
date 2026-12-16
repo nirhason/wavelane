@@ -208,6 +208,16 @@ final class TapIO: @unchecked Sendable {
         sc_strip_set_output_balance(strip, heard.balance)
     }
 
+    /// What evens out the headphones on the session's output, after both
+    /// equalisers; nil for nothing.
+    func setCorrection(_ correction: HeadphoneCorrection?) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let strip else { return }
+        let filters = (correction?.filters ?? []).map(\.core)
+        sc_strip_set_correction(strip, filters, UInt32(filters.count), correction?.preamp ?? 0)
+    }
+
     /// Replaces the running tap's process list: the processes tapped, or for
     /// a tap on a whole device the processes left out. IO keeps running.
     /// False when the system did not take the change.

@@ -142,6 +142,10 @@ public struct Config: Codable, Sendable, Equatable {
     /// file without it has none.
     public var outputTone: [DeviceUID: Tone]
 
+    /// The correction for the headphones on an output, by device. Read by
+    /// version 3 and later, like `outputTone`.
+    public var corrections: [DeviceUID: HeadphoneCorrection]
+
     public static let profileLimit = 20
     public static let profileNameLimit = 40
 
@@ -153,10 +157,11 @@ public struct Config: Codable, Sendable, Equatable {
         outputPriority = []
         profiles = [:]
         outputTone = [:]
+        corrections = [:]
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, softwareVolume, superVolumeKeysEnabled, apps, outputPriority, profiles, outputTone
+        case version, softwareVolume, superVolumeKeysEnabled, apps, outputPriority, profiles, outputTone, corrections
     }
 
     private struct AnyKey: CodingKey {
@@ -208,6 +213,13 @@ public struct Config: Codable, Sendable, Equatable {
             }
         }
         outputTone = tones
+        var fixes: [DeviceUID: HeadphoneCorrection] = [:]
+        if let entries = try? container.nestedContainer(keyedBy: AnyKey.self, forKey: .corrections) {
+            for key in entries.allKeys {
+                fixes[key.stringValue] = try? entries.decode(HeadphoneCorrection.self, forKey: key)
+            }
+        }
+        corrections = fixes
     }
 
     /// Values a hand-edited or damaged file could carry, brought back in range.
@@ -233,6 +245,9 @@ public struct Config: Codable, Sendable, Equatable {
         copy.outputTone = outputTone.reduce(into: [:]) { result, entry in
             let tone = entry.value.sanitized()
             if !entry.key.isEmpty, tone != Tone() { result[entry.key] = tone }
+        }
+        copy.corrections = corrections.reduce(into: [:]) { result, entry in
+            if !entry.key.isEmpty { result[entry.key] = entry.value.sanitized() }
         }
         copy.softwareVolume = softwareVolume.mapValues { entry in
             SoftwareVolume(level: entry.level.isFinite ? min(1, max(0, entry.level)) : 1, muted: entry.muted)

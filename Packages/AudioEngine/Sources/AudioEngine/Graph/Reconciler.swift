@@ -212,6 +212,7 @@ actor Reconciler {
             if current.gain != target.gain { session.setGain(target.gain) }
             if current.tone != target.tone { session.setTone(target.tone) }
             if current.outputTone != target.outputTone { session.setOutputTone(target.outputTone) }
+            if current.correction != target.correction { session.setCorrection(target.correction) }
             if current.processes != target.processes { session.setProcesses(target.processes) }
         }
     }

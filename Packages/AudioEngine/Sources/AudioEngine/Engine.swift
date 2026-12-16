@@ -37,6 +37,7 @@ extension EngineSnapshot {
             copy.outputToneAvailable = false
             copy.outputTone = Tone()
         }
+        copy.corrections = config.corrections
         copy.profiles = config.profiles.keys.sorted()
         let sounds = config.currentSounds
         let matching = copy.profiles.filter { config.profiles[$0] == sounds }
@@ -67,6 +68,8 @@ public struct EngineSnapshot: Sendable, Equatable {
     public var activeProfile: String?
     /// The equaliser and balance of the output in use.
     public var outputTone = Tone()
+    /// The headphone corrections, by the output each belongs to.
+    public var corrections: [DeviceUID: HeadphoneCorrection] = [:]
     /// False for an output that cannot be given one, and in Safe Mode.
     public var outputToneAvailable = false
     /// The volume of every output whose volume can be set, the one in use
@@ -102,6 +105,9 @@ public enum EngineCommand: Sendable, Equatable {
     /// `of`: the output the tone was set for. A tone that arrives after
     /// another output came into use is dropped; nil means the output in use.
     case setOutputTone(Tone, of: DeviceUID? = nil)
+    /// The correction for the headphones on an output, in use or not; nil
+    /// takes it away.
+    case setCorrection(HeadphoneCorrection?, of: DeviceUID)
     /// +1 / -1 per key press. A step is 1/16 of the slider; a fine step 1/64.
     case stepOutputLevel(Int, fine: Bool)
     case toggleOutputMute
@@ -507,6 +513,8 @@ public actor Engine {
             await setOutput(muted: muted)
         case let .setOutputTone(tone, device):
             await setOutput(tone: tone, of: device)
+        case let .setCorrection(correction, uid):
+            await set(correction: correction?.sanitized(), of: uid)
         case let .stepOutputLevel(steps, fine):
             await setOutput(level: outputState().level + Float(steps) * (fine ? Self.fineStep : Self.step))
         case .toggleOutputMute:
@@ -721,6 +729,20 @@ public actor Engine {
             lingeringOutputs[device.uid] = now() + Self.lingerPeriod
         }
         config.outputTone[device.uid] = stored
+        save()
+        await replan()
+    }
+
+    private func set(correction: HeadphoneCorrection?, of uid: DeviceUID) async {
+        let before = config.corrections[uid]
+        guard !uid.isEmpty, correction != before else { return }
+        // The session may have been there only for this: see `lingerPeriod`.
+        if correction?.isHeard == true {
+            lingeringOutputs[uid] = nil
+        } else if before?.isHeard == true {
+            lingeringOutputs[uid] = now() + Self.lingerPeriod
+        }
+        config.corrections[uid] = correction
         save()
         await replan()
     }

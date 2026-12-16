@@ -32,10 +32,16 @@ public struct SessionSpec: Sendable, Equatable {
     /// the app's own. Applied live. An output's own session has only this.
     public var outputTone: Tone
 
+    /// The correction of the output the session plays to, for the headphones
+    /// connected there. Only one that is heard. Applied live.
+    public var correction: HeadphoneCorrection?
+
     public init(
         kind: Kind, deviceUID: DeviceUID, sampleRate: Double, gain: Float,
-        appID: String? = nil, processes: [Int32] = [], tone: Tone = Tone(), outputTone: Tone = Tone()
+        appID: String? = nil, processes: [Int32] = [], tone: Tone = Tone(), outputTone: Tone = Tone(),
+        correction: HeadphoneCorrection? = nil
     ) {
+        self.correction = correction
         self.tone = tone
         self.outputTone = outputTone
         self.kind = kind
@@ -107,6 +113,8 @@ public protocol RunningSession: Sendable {
     func setTone(_ tone: Tone)
     /// Changes the equaliser and balance of the session's output.
     func setOutputTone(_ tone: Tone)
+    /// Changes the correction of the session's output.
+    func setCorrection(_ correction: HeadphoneCorrection?)
     /// Replaces the spec's process list on the running session, without a rebuild.
     func setProcesses(_ processes: [Int32])
     func health() -> SessionHealth

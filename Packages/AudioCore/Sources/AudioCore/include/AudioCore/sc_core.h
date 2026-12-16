@@ -117,6 +117,39 @@ void sc_strip_set_eq(sc_strip *strip, const float gains_db[_Nonnull SC_EQ_BANDS]
 /// setters share the rule of one caller at a time between them.
 void sc_strip_set_output_eq(sc_strip *strip, const float gains_db[_Nonnull SC_EQ_BANDS], float preamp_db);
 
+/// The most filters a correction holds.
+#define SC_CORRECTION_FILTERS 20
+
+/// The most a filter of a correction, or its preamp, raises or lowers.
+#define SC_CORRECTION_MAX_DB 24.0f
+
+typedef enum sc_filter_kind {
+    SC_FILTER_PEAK = 0,       // a bump or a dip around the frequency
+    SC_FILTER_LOW_SHELF = 1,  // everything below the frequency
+    SC_FILTER_HIGH_SHELF = 2, // everything above it
+} sc_filter_kind;
+
+/// One filter of a correction, as the Audio EQ Cookbook defines it. A shelf
+/// has half its gain at its frequency.
+typedef struct sc_filter {
+    sc_filter_kind kind;
+    float frequency; // Hz
+    float gain_db;
+    float q;
+} sc_filter;
+
+/// A third equaliser after the other two, made of filters placed anywhere:
+/// what evens out one model of headphones. It belongs to the output, like
+/// the second. Filters beyond SC_CORRECTION_FILTERS are ignored, and so is
+/// one that does nothing, has no sense, or sits at or above 45% of the
+/// sample rate. Zero filters and a preamp of 0 take it out of the path.
+/// Shares the rule of one caller at a time with the two setters above.
+void sc_strip_set_correction(sc_strip *strip, const sc_filter *_Nullable filters, uint32_t count, float preamp_db);
+
+/// Pure. What sc_eq_response is for the equaliser, for a correction.
+float sc_correction_response(const sc_filter *_Nullable filters, uint32_t count, float preamp_db,
+                             double sample_rate, double frequency);
+
 /// Pure. How much the equaliser, set like this, raises or lowers a steady
 /// tone of this frequency: 1 means not at all. For drawing the curve.
 float sc_eq_response(const float gains_db[_Nonnull SC_EQ_BANDS], float preamp_db,

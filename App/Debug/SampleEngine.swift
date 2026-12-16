@@ -108,6 +108,7 @@ final class SampleEngine: @unchecked Sendable {
                 if level > 0 { snapshot.output.muted = false }
             case let .setOutputMuted(muted, _): snapshot.output.muted = muted
             case let .setOutputTone(tone, _): snapshot.outputTone = tone
+            case let .setCorrection(correction, uid): snapshot.corrections[uid] = correction
             case let .stepOutputLevel(steps, fine):
                 snapshot.output.level = min(1, max(0, snapshot.output.level + Float(steps) / (fine ? 64 : 16)))
             case .toggleOutputMute: snapshot.output.muted.toggle()

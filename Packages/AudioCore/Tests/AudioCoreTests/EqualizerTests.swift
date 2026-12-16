@@ -56,8 +56,8 @@ import Testing
         return Float(rms(output[(output.count / 2)...]) / rms(input[(input.count / 2)...]))
     }
 
-    @Test func abiVersionIsFive() {
-        #expect(sc_core_abi_version() == 5)
+    @Test func abiVersionIsSix() {
+        #expect(sc_core_abi_version() == 6)
     }
 
     @Test func theBandsAreTenOctavesFromThirtyOneHertz() {

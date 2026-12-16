@@ -9,13 +9,16 @@ namespace {
 // The equaliser filters this many channels; any beyond pass as they are.
 constexpr uint32_t kEqChannels = 8;
 
-// A strip carries two equalisers, one after the other: the app's own, and
-// that of the output it plays to. They are the same ten bands each, kept in
-// one row of slots: the app's first, then the output's.
-constexpr uint32_t kEqStages = 2;
-constexpr uint32_t kEqSlots = kEqStages * SC_EQ_BANDS;
+// A strip carries three equalisers, one after the other: the app's own, that
+// of the output it plays to, and the output's correction. The first two are
+// the same ten bands each; the third is any filters at all. They are kept in
+// one row of slots, in that order.
+constexpr uint32_t kEqStages = 3;
+constexpr uint32_t kEqSlots = 2 * SC_EQ_BANDS + SC_CORRECTION_FILTERS;
 constexpr uint32_t kEqOwnStage = 0;
 constexpr uint32_t kEqOutputStage = 1;
+constexpr uint32_t kEqCorrectionStage = 2;
+static_assert(kEqSlots <= 64, "one bit per slot");
 
 // One band, as the five numbers of its filter.
 struct EqBand {
@@ -57,7 +60,7 @@ struct sc_strip {
     // while it is being written, and the IO thread takes a setting only if
     // the number was even and the same before and after reading it.
     std::atomic<uint32_t> eq_seq{0};
-    std::atomic<uint32_t> eq_mask{0};        // one bit per slot that does anything
+    std::atomic<uint64_t> eq_mask{0};        // one bit per slot that does anything
     std::atomic<double> eq_preamp[kEqStages];
     std::atomic<double> eq_coefficients[kEqSlots][5];
     std::atomic<float> target_balance{0.0f}; // control → IO
@@ -156,35 +159,73 @@ inline float InputSample(const float *in, uint32_t in_channels, uint32_t out_cha
 }
 
 // A gain in dB as the equaliser takes it: in range, and 0 for no number.
-inline double CleanDecibels(float db) {
+inline double CleanDecibels(float db, float most = SC_EQ_MAX_DB) {
     if (!(db == db)) {
         return 0.0;
     }
-    if (db > SC_EQ_MAX_DB) {
-        return SC_EQ_MAX_DB;
+    if (db > most) {
+        return most;
     }
-    return db < -SC_EQ_MAX_DB ? -SC_EQ_MAX_DB : db;
+    return db < -most ? -most : db;
 }
 
-// The filter of one band at one gain. False for a band that does nothing:
-// one at 0 dB, or one this sample rate cannot carry. The shape is the
-// peaking filter of the Audio EQ Cookbook, whose cut is the exact opposite
-// of its boost.
-bool BandFilter(uint32_t band, double db, double sample_rate, EqBand &out) {
-    const double centre = sc_eq_band_frequency(band);
-    if (db == 0.0 || centre <= 0.0 || !(sample_rate >= 1.0) || centre >= sample_rate * kEqHighestBand) {
+// One filter of the Audio EQ Cookbook. False for one that does nothing: at
+// 0 dB, or one this sample rate cannot carry. A peak's cut is the exact
+// opposite of its boost.
+bool MakeFilter(sc_filter_kind kind, double centre, double db, double q, double sample_rate, EqBand &out) {
+    if (db == 0.0 || !(centre > 0.0) || !(q > 0.0) || !(sample_rate >= 1.0)
+        || centre >= sample_rate * kEqHighestBand) {
         return false;
     }
     const double a = std::pow(10.0, db / 40.0);
     const double w = 2.0 * kPi * centre / sample_rate;
-    const double alpha = std::sin(w) / (2.0 * kEqQ);
-    const double a0 = 1.0 + alpha / a;
-    out.b0 = (1.0 + alpha * a) / a0;
-    out.b1 = -2.0 * std::cos(w) / a0;
-    out.b2 = (1.0 - alpha * a) / a0;
-    out.a1 = out.b1;
-    out.a2 = (1.0 - alpha / a) / a0;
+    const double cosine = std::cos(w);
+    const double alpha = std::sin(w) / (2.0 * q);
+    if (kind == SC_FILTER_PEAK) {
+        const double a0 = 1.0 + alpha / a;
+        out.b0 = (1.0 + alpha * a) / a0;
+        out.b1 = -2.0 * cosine / a0;
+        out.b2 = (1.0 - alpha * a) / a0;
+        out.a1 = out.b1;
+        out.a2 = (1.0 - alpha / a) / a0;
+        return true;
+    }
+    if (kind != SC_FILTER_LOW_SHELF && kind != SC_FILTER_HIGH_SHELF) {
+        return false;
+    }
+    // The two shelves are each other's mirror image.
+    const double side = kind == SC_FILTER_LOW_SHELF ? 1.0 : -1.0;
+    const double slope = 2.0 * std::sqrt(a) * alpha;
+    const double up = a + 1.0;
+    const double down = (a - 1.0) * side;
+    const double a0 = up + down * cosine + slope;
+    out.b0 = a * (up - down * cosine + slope) / a0;
+    out.b1 = 2.0 * a * side * ((a - 1.0) - side * up * cosine) / a0;
+    out.b2 = a * (up - down * cosine - slope) / a0;
+    out.a1 = -2.0 * side * ((a - 1.0) + side * up * cosine) / a0;
+    out.a2 = (up + down * cosine - slope) / a0;
     return true;
+}
+
+// The filter of one band of the equaliser at one gain.
+bool BandFilter(uint32_t band, double db, double sample_rate, EqBand &out) {
+    return MakeFilter(SC_FILTER_PEAK, sc_eq_band_frequency(band), db, kEqQ, sample_rate, out);
+}
+
+bool CorrectionFilter(const sc_filter &filter, double sample_rate, EqBand &out) {
+    return MakeFilter(filter.kind, filter.frequency, CleanDecibels(filter.gain_db, SC_CORRECTION_MAX_DB),
+                      filter.q, sample_rate, out);
+}
+
+// How much a filter raises or lowers a steady tone, as a factor.
+double FilterResponse(const EqBand &f, double w) {
+    const double c1 = std::cos(w);
+    const double c2 = std::cos(2.0 * w);
+    const double above = f.b0 * f.b0 + f.b1 * f.b1 + f.b2 * f.b2
+        + 2.0 * (f.b0 * f.b1 + f.b1 * f.b2) * c1 + 2.0 * f.b0 * f.b2 * c2;
+    const double below = 1.0 + f.a1 * f.a1 + f.a2 * f.a2
+        + 2.0 * (f.a1 + f.a1 * f.a2) * c1 + 2.0 * f.a2 * c2;
+    return above > 0.0 && below > 0.0 ? std::sqrt(above / below) : 1.0;
 }
 
 // One sample of one channel through every band of a bank.
@@ -220,14 +261,14 @@ void AdoptEq(sc_strip *strip, uint32_t fade_frames) SC_REALTIME {
         return;
     }
     EqBank &next = strip->eq[1 - strip->eq_current];
-    const uint32_t mask = strip->eq_mask.load();
+    const uint64_t mask = strip->eq_mask.load();
     double preamp = 1.0;
     for (uint32_t stage = 0; stage < kEqStages; ++stage) {
         preamp *= strip->eq_preamp[stage].load();
     }
     uint32_t count = 0;
     for (uint32_t slot = 0; slot < kEqSlots; ++slot) {
-        if ((mask & (1u << slot)) == 0) {
+        if ((mask & (uint64_t{1} << slot)) == 0) {
             continue;
         }
         next.band_of[count] = slot;
@@ -632,29 +673,37 @@ float sc_eq_band_frequency(uint32_t band) {
 
 namespace {
 
-// One stage's ten bands and preamp, handed to the IO thread together with
-// the other stage's, which stay as they are.
-void SetEqStage(sc_strip *strip, uint32_t stage, const float gains_db[SC_EQ_BANDS], float preamp_db) {
+// One stage's filters and preamp, handed to the IO thread together with the
+// other stages', which stay as they are. `filter(index, out)` makes the
+// stage's filter of that index, or says that there is none.
+template <typename Filter>
+void SetStage(sc_strip *strip, uint32_t stage, uint32_t first, uint32_t slots, double preamp, Filter filter) {
     const uint32_t sequence = strip->eq_seq.load();
     strip->eq_seq.store(sequence + 1); // odd: being written
-    const uint32_t first = stage * SC_EQ_BANDS;
-    uint32_t mask = strip->eq_mask.load() & ~(((1u << SC_EQ_BANDS) - 1u) << first);
-    for (uint32_t band = 0; band < SC_EQ_BANDS; ++band) {
-        EqBand filter;
-        if (!BandFilter(band, CleanDecibels(gains_db[band]), strip->sample_rate, filter)) {
+    uint64_t mask = strip->eq_mask.load() & ~(((uint64_t{1} << slots) - 1) << first);
+    for (uint32_t index = 0; index < slots; ++index) {
+        EqBand made;
+        if (!filter(index, made)) {
             continue;
         }
-        const uint32_t slot = first + band;
-        mask |= 1u << slot;
-        strip->eq_coefficients[slot][0].store(filter.b0);
-        strip->eq_coefficients[slot][1].store(filter.b1);
-        strip->eq_coefficients[slot][2].store(filter.b2);
-        strip->eq_coefficients[slot][3].store(filter.a1);
-        strip->eq_coefficients[slot][4].store(filter.a2);
+        const uint32_t slot = first + index;
+        mask |= uint64_t{1} << slot;
+        strip->eq_coefficients[slot][0].store(made.b0);
+        strip->eq_coefficients[slot][1].store(made.b1);
+        strip->eq_coefficients[slot][2].store(made.b2);
+        strip->eq_coefficients[slot][3].store(made.a1);
+        strip->eq_coefficients[slot][4].store(made.a2);
     }
     strip->eq_mask.store(mask);
-    strip->eq_preamp[stage].store(std::pow(10.0, CleanDecibels(preamp_db) / 20.0));
+    strip->eq_preamp[stage].store(preamp);
     strip->eq_seq.store(sequence + 2);
+}
+
+void SetEqStage(sc_strip *strip, uint32_t stage, const float gains_db[SC_EQ_BANDS], float preamp_db) {
+    SetStage(strip, stage, stage * SC_EQ_BANDS, SC_EQ_BANDS, std::pow(10.0, CleanDecibels(preamp_db) / 20.0),
+             [&](uint32_t band, EqBand &out) {
+                 return BandFilter(band, CleanDecibels(gains_db[band]), strip->sample_rate, out);
+             });
 }
 
 float CleanBalance(float balance) {
@@ -677,26 +726,39 @@ void sc_strip_set_output_eq(sc_strip *strip, const float gains_db[SC_EQ_BANDS], 
     SetEqStage(strip, kEqOutputStage, gains_db, preamp_db);
 }
 
+void sc_strip_set_correction(sc_strip *strip, const sc_filter *filters, uint32_t count, float preamp_db) {
+    SetStage(strip, kEqCorrectionStage, 2 * SC_EQ_BANDS, SC_CORRECTION_FILTERS,
+             std::pow(10.0, CleanDecibels(preamp_db, SC_CORRECTION_MAX_DB) / 20.0),
+             [&](uint32_t index, EqBand &out) {
+                 return filters != nullptr && index < count && CorrectionFilter(filters[index], strip->sample_rate, out);
+             });
+}
+
+float sc_correction_response(const sc_filter *filters, uint32_t count, float preamp_db,
+                             double sample_rate, double frequency) {
+    double response = std::pow(10.0, CleanDecibels(preamp_db, SC_CORRECTION_MAX_DB) / 20.0);
+    if (!(sample_rate >= 1.0) || !(frequency > 0.0) || frequency >= sample_rate / 2.0 || filters == nullptr) {
+        return static_cast<float>(response);
+    }
+    for (uint32_t index = 0; index < count && index < SC_CORRECTION_FILTERS; ++index) {
+        EqBand filter;
+        if (CorrectionFilter(filters[index], sample_rate, filter)) {
+            response *= FilterResponse(filter, 2.0 * kPi * frequency / sample_rate);
+        }
+    }
+    return static_cast<float>(response);
+}
+
 float sc_eq_response(const float gains_db[SC_EQ_BANDS], float preamp_db,
                      double sample_rate, double frequency) {
     double response = std::pow(10.0, CleanDecibels(preamp_db) / 20.0);
     if (!(sample_rate >= 1.0) || !(frequency > 0.0) || frequency >= sample_rate / 2.0) {
         return static_cast<float>(response);
     }
-    const double w = 2.0 * kPi * frequency / sample_rate;
-    const double c1 = std::cos(w);
-    const double c2 = std::cos(2.0 * w);
     for (uint32_t band = 0; band < SC_EQ_BANDS; ++band) {
-        EqBand f;
-        if (!BandFilter(band, CleanDecibels(gains_db[band]), sample_rate, f)) {
-            continue;
-        }
-        const double above = f.b0 * f.b0 + f.b1 * f.b1 + f.b2 * f.b2
-            + 2.0 * (f.b0 * f.b1 + f.b1 * f.b2) * c1 + 2.0 * f.b0 * f.b2 * c2;
-        const double below = 1.0 + f.a1 * f.a1 + f.a2 * f.a2
-            + 2.0 * (f.a1 + f.a1 * f.a2) * c1 + 2.0 * f.a2 * c2;
-        if (above > 0.0 && below > 0.0) {
-            response *= std::sqrt(above / below);
+        EqBand filter;
+        if (BandFilter(band, CleanDecibels(gains_db[band]), sample_rate, filter)) {
+            response *= FilterResponse(filter, 2.0 * kPi * frequency / sample_rate);
         }
     }
     return static_cast<float>(response);
