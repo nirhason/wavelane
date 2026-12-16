@@ -101,7 +101,11 @@ System-wide EQ, balance and gain are linear, so the same chain in every
 session on a device equals applying it to the sum. No mix bus is needed.
 
 An untouched app is never tapped. A meter-only session (`CATapUnmuted`,
-input only) runs only while the panel is open.
+input only) runs only while the panel is open. One exception, of three
+seconds: a strip stays that long after its app's settings go back to
+plain, so that a slider dragged through 100%, or a band through the
+middle, does not stop and start the sound. At plain settings the strip is
+bit-exact.
 
 ### Routing
 
