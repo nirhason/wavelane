@@ -20,6 +20,7 @@ import SwiftUI
 ///     balance <app id> <-1...1>
 ///     output-eq [ten gains in dB]         the same for the output in use; none turns it off, "reset" forgets them
 ///     output-balance <-1...1>
+///     default-output <device uid>         what choosing a device in the Output row sends
 ///     output <app id> [device uid]        send an app to an output, or back
 ///     save-profile <name> / apply-profile <name> / delete-profile <name>
 ///     prefer <uid>|<uid>|…        the order of preferred outputs
@@ -67,6 +68,8 @@ final class DebugRemote {
         case "apply-profile": model.send(.applyProfile(String(line.dropFirst("apply-profile ".count))))
         case "delete-profile": model.send(.deleteProfile(String(line.dropFirst("delete-profile ".count))))
         case "prefer": model.send(.setOutputPriority(line.dropFirst("prefer".count).split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }))
+        case "default-output":
+            model.send(.selectDevice(String(line.dropFirst("default-output ".count)), role: .output))
         case "output-eq" where id == "reset":
             model.send(.setOutputTone(Tone()))
         case "output-eq":

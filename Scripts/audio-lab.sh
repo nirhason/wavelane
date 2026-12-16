@@ -3,7 +3,7 @@
 #
 #   Scripts/audio-lab.sh <scenario> <output-device-uid> [tone amplitude]
 #
-# Scenarios: meter, strip, eq, boost, handover, mic-status, inputs-look,
+# Scenarios: meter, strip, eq, output-eq, boost, handover, mic-status, inputs-look,
 # inputs-run, inputs-excluded, inputs-unused (see AudioLab.swift).
 # A test tone is played to the named output by a separate process and the
 # app measures what its sessions do with it. Name an output nobody is
