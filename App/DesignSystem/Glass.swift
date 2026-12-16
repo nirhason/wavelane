@@ -67,6 +67,9 @@ private struct GlassSheet<S: InsettableShape>: ViewModifier {
 /// plain list, thin sliders in the system accent colour.
 enum Clear {
     static let accent = Color.accentColor
+    /// Small text in the accent colour, drawn towards the text colour: the
+    /// plain accent is too light to read at this size on a light sheet.
+    static let accentText = Color.accentColor.mix(with: .primary, by: 0.4)
     /// The part of a slider, and the number, above 100%.
     static let boost = Color.orange
     /// Muted, wherever it is.
@@ -119,16 +122,15 @@ enum Symbols {
         muted ? "mic.slash.fill" : "mic.fill"
     }
 
-    static func device(_ transport: Transport, isInput: Bool) -> String {
+    /// An input, by how it is connected. Outputs have `OutputKind`.
+    static func input(_ transport: Transport) -> String {
         switch transport {
-        case .builtIn: isInput ? "mic.fill" : "macmini.fill"
-        case .usb: isInput ? "mic.fill" : "cable.connector"
         case .bluetooth: "headphones"
         case .displayPort, .hdmi: "display"
         case .airPlay: "airplayaudio"
         case .virtual, .aggregate: "waveform"
         case .continuity: "iphone"
-        case .other: isInput ? "mic.fill" : "hifispeaker.fill"
+        case .builtIn, .usb, .other: "mic.fill"
         }
     }
 }

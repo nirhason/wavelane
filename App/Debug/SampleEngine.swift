@@ -18,6 +18,12 @@ final class SampleEngine: @unchecked Sendable {
                        sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true),
             DeviceInfo(uid: "dell", name: "DELL U2723QE", transport: .displayPort, outputChannels: 2, inputChannels: 0,
                        sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: false, isAlive: true),
+            DeviceInfo(uid: "max", name: "AirPods Max", transport: .bluetooth, outputChannels: 2, inputChannels: 0,
+                       sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true),
+            DeviceInfo(uid: "headphones", name: "WH-1000XM5", transport: .bluetooth, outputChannels: 2, inputChannels: 0,
+                       sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true),
+            DeviceInfo(uid: "bt-speaker", name: "Kitchen Speaker", transport: .bluetooth, outputChannels: 2, inputChannels: 0,
+                       sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true),
             DeviceInfo(uid: "mic", name: "Studio Display Microphone", transport: .usb, outputChannels: 0, inputChannels: 1,
                        sampleRate: 48_000, hasHardwareOutputVolume: false, hasHardwareInputVolume: true, isAlive: true),
         ]
@@ -39,19 +45,19 @@ final class SampleEngine: @unchecked Sendable {
             systemOutputUID: "speakers", capturePermission: .granted,
             softwareVolumeStatus: .running, superVolumeKeysEnabled: true,
             apps: [
-                app("com.apple.Music", "Music", volume: 0.8, pinned: true, status: .running),
+                app("com.apple.Music", "Music", volume: 0.8, pinned: true, status: .running, output: "max"),
                 app("com.apple.QuickTimePlayerX", "QuickTime Player", pinned: true, playing: false, present: false),
                 app("com.apple.FaceTime", "FaceTime", exclusion: .conferencing),
                 {
                     // An equaliser in use, to show the mark on the row.
-                    var chrome = app("com.google.Chrome", "Google Chrome", volume: 0.55, status: .running)
+                    var chrome = app("com.google.Chrome", "Google Chrome", volume: 0.55, status: .running, output: "headphones")
                     chrome.tone = Tone(equalizerOn: true, bands: [5, 4, 2, 0, -1, -1, 0, 2, 3, 4], balance: -0.2)
                     return chrome
                 }(),
                 app("com.apple.MobileSMS", "Messages", volume: 0.7, muted: true, status: .running),
                 app("com.apple.podcasts", "Podcasts", volume: 0.4, status: .quarantined(reason: "sample")),
                 app("com.apple.Safari", "Safari", status: .running, output: "speakers"),
-                app("com.apple.TV", "TV", volume: 2.5, status: .running),
+                app("com.apple.TV", "TV", volume: 2.5, status: .running, output: "bt-speaker"),
                 app("com.apple.VoiceMemos", "Voice Memos", controllable: false),
                 app("com.apple.iCal", "Calendar", hidden: true, playing: false),
                 app("com.apple.mail", "Mail", volume: 0.3, hidden: true, status: .running),

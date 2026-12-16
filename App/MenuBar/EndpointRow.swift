@@ -83,7 +83,9 @@ struct EndpointRow: View {
                 set: { onSelect($0) }
             )) {
                 ForEach(devices) { device in
-                    Label(device.name, systemImage: Symbols.device(device.transport, isInput: isInput)).tag(device.uid)
+                    Label(device.name, systemImage: isInput ? Symbols.input(device.transport) : device.outputKind.symbol)
+                        .labelStyle(.titleAndIcon)
+                        .tag(device.uid)
                 }
             }
             .pickerStyle(.inline)

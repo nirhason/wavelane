@@ -49,6 +49,7 @@ import Testing
         #expect(choices.items.filter(\.isChosen).map(\.uid) == ["display"])
         #expect(choices.help == "Plays on Display")
         #expect(choices.chosenDevice?.uid == "display")
+        #expect(choices.ownPlace == "Display")
         #expect(!choices.isAway)
     }
 
@@ -61,11 +62,13 @@ import Testing
         )))
         #expect(choices.items.filter(\.isChosen).count == 1)
         #expect(choices.isAway)
+        #expect(choices.ownPlace == "Not connected")
         #expect(choices.chosenDevice == nil)
     }
 
     @Test func anAppThatFollowsItselfHasNoChosenOutput() {
         let choices = AppOutputChoices(app: app(), devices: devices)
+        #expect(choices.ownPlace == nil)
         #expect(choices.chosenDevice == nil)
         #expect(!choices.isAway)
     }

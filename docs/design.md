@@ -274,9 +274,17 @@ The rules that define it:
 - **Rows.** System rows: Output, Input, Sound Effects, each with a device
   menu on the caption line and a mute button left of the slider. App rows:
   icon (28) with a pin on its top left corner, name, mute, slider, equalizer
-  button, output button. The output
-  button shows the symbol of the device the app plays through, in the accent
-  colour when the app has an output of its own.
+  button, output button.
+- **Where an app plays** (asked for by the owner, 2026-12-16). The output
+  button shows what one listens through: a speaker, a display, headphones,
+  AirPods (with Pro and Max of their own), Beats, a HomePod, AirPlay, with a small
+  Bluetooth mark beside it when that is how it is connected (`OutputKind`).
+  macOS says how a device is connected, not what it is, so its name helps,
+  and a name that says nothing may get the wrong symbol. Grey while the app
+  plays where it would by itself. For an app sent to an output of its own the
+  symbol is in the accent colour and the output's name is under the app's
+  name; the owner chose that over a name on every row. If that output is not
+  connected, the row says "Not connected". The menus use the same symbols.
 - **States that must be seen at a glance** (asked for by the owner,
   2026-12-16). Muted: the speaker is red on a red tint. Equalizer switched
   on, or balance off the middle: its button is in the accent colour on a tint

@@ -23,6 +23,9 @@ struct AppOutputChoices {
     /// An output was chosen and is not there: the app plays by itself
     /// until it is.
     let isAway: Bool
+    /// What the row says under the app's name; nil while the app plays
+    /// wherever it would by itself.
+    var ownPlace: String? { chosenDevice?.name ?? (isAway ? "Not connected" : nil) }
 
     init(app: AppState, devices: [DeviceInfo]) {
         let chosen = app.outputDeviceUID

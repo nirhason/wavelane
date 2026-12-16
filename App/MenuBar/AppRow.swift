@@ -36,11 +36,20 @@ struct AppRow: View {
                     }
                     .offset(x: -8, y: -6)
                 }
-            Text(app.name)
-                .font(.system(size: 12.5))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: 104, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(app.name)
+                    .font(.system(size: 12.5))
+                // Only an app sent somewhere of its own says where: the rest
+                // play on the output named at the top of the panel.
+                if note == nil, let place = outputs.ownPlace {
+                    Text(place)
+                        .font(.system(size: 10))
+                        .foregroundStyle(outputs.isAway ? Clear.faint : Clear.accentText)
+                }
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(width: 104, alignment: .leading)
                 .opacity(app.isPresent ? 1 : 0.6)
                 .help(app.isPresent ? app.name : "\(app.name) is not open. What you set here waits for it.")
 
@@ -150,28 +159,34 @@ struct AppRow: View {
     private var outputButton: some View {
         let choices = outputs
         let device = choices.chosenDevice ?? model.device(model.snapshot.output.deviceUID)
-        let symbol = choices.isAway
-            ? "cable.connector.slash"
-            : device.map {
-                // The Mac's own shape is a sliver at this size.
-                $0.transport == .builtIn ? "hifispeaker.fill" : Symbols.device($0.transport, isInput: false)
-            } ?? "hifispeaker.fill"
         return Menu {
             Section("Play \(app.name) on") {
                 ForEach(choices.items, id: \.uid) { item in
-                    Toggle(item.title, isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { item.isChosen },
                         set: { _ in model.send(.setAppOutput(app.id, item.uid)) }
-                    ))
+                    )) {
+                        if let device = model.device(item.uid) {
+                            Label(item.title, systemImage: device.outputKind.symbol)
+                                .labelStyle(.titleAndIcon)
+                        } else {
+                            Text(item.title)
+                        }
+                    }
                     .disabled(!item.isAvailable)
                 }
             }
         } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(app.outputDeviceUID == nil ? AnyShapeStyle(Clear.quiet) : AnyShapeStyle(Clear.accent))
-                .frame(width: 24, height: 22)
-                .contentShape(.rect)
+            Group {
+                if choices.isAway {
+                    Image(systemName: "cable.connector.slash").font(.system(size: 11, weight: .medium))
+                } else {
+                    OutputSymbol(kind: device?.outputKind ?? .speakers, isBluetooth: device?.transport == .bluetooth)
+                }
+            }
+            .foregroundStyle(app.outputDeviceUID == nil || choices.isAway ? Clear.quiet : Clear.accent)
+            .frame(width: 24, height: 22)
+            .contentShape(.rect)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
