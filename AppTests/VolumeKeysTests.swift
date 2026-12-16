@@ -229,4 +229,28 @@ import Testing
         #expect(!hud.state.isChoosing)
         #expect(await wait { model.snapshot.outputVolumes.first { $0.deviceUID == "max" }?.level == 0.4375 })
     }
+
+    /// An engine that is held up must not carry out a heap of steps at once.
+    @Test func pressesDoNotPileUpWhileTheEngineIsBusy() async {
+        let sample = SampleEngine()
+        let sent = Counter()
+        var backend = sample.backend
+        backend.apply = { command in
+            if case .stepOutputLevel = command { await sent.add() }
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        let model = MixerModel(backend: backend)
+        #expect(await wait { !model.snapshot.apps.isEmpty })
+        let hud = VolumeHUD()
+        hud.follow(model)
+        defer { hud.panel?.orderOut(nil) }
+        for _ in 0..<40 { hud.press(.volumeUp(fine: false)) }
+        try? await Task.sleep(for: .seconds(3))
+        #expect(await sent.count == VolumeHUD.pressesThatWait)
+    }
+}
+
+private actor Counter {
+    private(set) var count = 0
+    func add() { count += 1 }
 }

@@ -63,5 +63,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func showTitle() { window?.title = navigation.page.title }
 
     func windowDidResignKey(_ notification: Notification) { model.shortcuts.cancelRecording() }
-    func windowWillClose(_ notification: Notification) { model.shortcuts.cancelRecording() }
+
+    func windowWillClose(_ notification: Notification) {
+        model.shortcuts.cancelRecording()
+        // Made afresh next time: a window that is kept goes on working unseen.
+        // Let go of once it has finished closing.
+        let closing = window
+        window = nil
+        DispatchQueue.main.async {
+            closing?.delegate = nil
+            // AppKit may hold on to the window itself; what works is in here.
+            closing?.contentViewController = nil
+        }
+    }
 }

@@ -161,7 +161,7 @@ struct PermissionCard<Actions: View>: View {
 
 /// Shows the permissions window: once on first launch, and from the gear menu.
 @MainActor
-final class OnboardingWindowController {
+final class OnboardingWindowController: NSObject, NSWindowDelegate {
     static let shownKey = "onboardingShown"
 
     private let model: MixerModel
@@ -197,6 +197,19 @@ final class OnboardingWindowController {
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
+        window.delegate = self
         return window
+    }
+
+    /// Made afresh next time: a window that is kept goes on asking macOS
+    /// about the permissions every second, unseen.
+    func windowWillClose(_ notification: Notification) {
+        let closing = window
+        window = nil
+        DispatchQueue.main.async {
+            closing?.delegate = nil
+            // AppKit may hold on to the window itself; what works is in here.
+            closing?.contentViewController = nil
+        }
     }
 }

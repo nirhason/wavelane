@@ -262,6 +262,10 @@ final class VolumeHUD {
     /// After the last press that moved the choice, the list closes.
     static let listVisibleAfterKeys: Duration = .milliseconds(1500)
     static let bottomOffset: CGFloat = 120
+    /// Presses that may wait for the engine. If it is held up (the Mac just
+    /// woke, headphones are connecting), more of them would all be carried
+    /// out at once, and the sound would jump.
+    static let pressesThatWait = 5
 
     let state = VolumeHUDState()
     private var model: MixerModel?
@@ -284,6 +288,7 @@ final class VolumeHUD {
             return showListForKeys()
         }
         if openedByKeys { setChoosing(false) }
+        guard action == .mute || unanswered < Self.pressesThatWait else { return show() }
         // A key held down repeats faster than an app's first strip starts:
         // each press goes on from the one before it, heard or not.
         if case let .app(id) = target, let onItsWay, onItsWay.app == id,
@@ -342,6 +347,11 @@ final class VolumeHUD {
             width: VolumeHUDView.size.width + 2 * Glass.shadowRoom,
             height: max(content, VolumeHUDView.size.height + 2 * Glass.shadowRoom)
         ), display: true)
+        // A window that shrinks away from the pointer is not told that the
+        // pointer left, and would then stay on screen for good.
+        if state.isPointedAt, !panel.frame.insetBy(dx: Glass.shadowRoom, dy: Glass.shadowRoom).contains(NSEvent.mouseLocation) {
+            state.isPointedAt = false
+        }
     }
 
     private func stay(for time: Duration) {

@@ -34,7 +34,11 @@ final class MediaKeyTap {
     /// False without the Accessibility permission.
     @discardableResult
     func start() -> Bool {
-        if port != nil { return true }
+        if port != nil {
+            if isActive { return true }
+            // Switched off by the system, and switching it on again failed.
+            stop()
+        }
         guard AccessibilityPermission.isGranted else { return false }
         let mask = CGEventMask(1) << CGEventMask(MediaKeyDecoder.systemDefinedEventType)
         guard let port = CGEvent.tapCreate(
@@ -80,6 +84,11 @@ final class MediaKeyTap {
     fileprivate func swallows(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             // The system switches a tap off if it ever responds slowly.
+            guard AccessibilityPermission.isGranted else {
+                // Not from inside the tap's own callback.
+                DispatchQueue.main.async { [weak self] in self?.syncWithPermission() }
+                return false
+            }
             Self.log.error("the system switched the volume-key tap off; switching it back on")
             if let port { CGEvent.tapEnable(tap: port, enable: true) }
             return false
