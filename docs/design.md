@@ -175,17 +175,57 @@ ring → input stream. Devices are created, renamed, resized and removed at
 runtime from a declarative "desired device list" custom property, and
 persist through the plug-in's storage API.
 
-- **FeedSession(V):** aggregate with virtual device V as main and clock;
-  app taps and physical inputs are drift-compensated members. One IOProc
-  applies gains, meters and the channel matrix into V's output.
-- **MonitorSession(V, M):** separate aggregate with physical output M as
-  main and V's input drift-compensated, so unplugging M never disturbs what
-  other apps record from V.
+- **Feed (source S into V):** one session for each source, an aggregate
+  with V as main and clock and the app's tap, or the physical input as a
+  drift-compensated member. Its strip has a channel matrix in front and
+  plays into V's output; the HAL adds the sources up inside V. First
+  planned as one session per device, with all its sources in one aggregate.
+  Changed 2026-12-16: an app that quits or a microphone that is unplugged
+  would then have stopped the others while somebody was recording.
+- **Monitor (V on output M):** an aggregate with M as main and V's input
+  drift-compensated, so unplugging M never disturbs what other apps record
+  from V. Odd channels are heard on the left, even ones on the right.
 - **Pass-thru off:** the driver zeroes output from every client whose bundle
   ID is not ours and reports that the device cannot be a default output.
+  This keeps other apps from playing into it by accident. It is not a lock:
+  a program that set out to could claim our bundle ID.
+
+The app's settings are the truth: which devices there are, what feeds them
+and who listens. The driver is told only which devices to have (UID, name,
+channels, open or closed) and keeps that list for the next start. A device
+that is switched off is left out of it. Another name or open/closed applies
+in place; another channel count takes the device away for a moment and
+brings it back under the same UID, so apps that are set to it find it again.
+
+How loud a source goes into V is its own slider's business: the mixer's
+volume and mute do not reach it, so an app can be silent in the room and
+heard in the stream. Apps the mixer leaves alone (calls) can be sources.
 
 When an app is both a mixer strip and a routing source, each consumer has its
-own tap and the `AudibilityArbiter` decides which one mutes the original.
+own tap and the `AudibilityArbiter` decides which one mutes the original: the
+app's strip, if it has one. The exception is an app that plays to the very
+device it feeds. There the feed takes it over and mutes it, or it would be
+in V twice.
+
+**Two permissions.** V has an input, and macOS may ask for the microphone
+when any session on a device that has one starts. So feeds and monitors wait
+for the microphone permission as well, asked for with the first source or
+listener. While a microphone is a source, or somebody listens, macOS shows
+its orange dot.
+
+**Which stream is which.** An aggregate on a device with inputs has that
+device's streams first and the tap after them (spike 14). The session works
+out the order, compares it with what the aggregate really has, and refuses
+to run if they differ, rather than play a microphone by mistake.
+
+**Loops.** One virtual device is never offered as a source or a listener of
+another.
+
+**Installing.** The driver is the only part that is not in the app. The app
+carries two packages: one puts `WavelaneAudio.driver` in
+`/Library/Audio/Plug-Ins/HAL`, the other takes it and its saved list away.
+Both start the audio service again, which silences the Mac for about a
+second. The mixer works without the driver.
 
 ### Layers
 
@@ -496,6 +536,13 @@ made, fed and listened to:
 The list editor is the least to build and enough to feed a stereo device, so
 it comes with M5; the matrix and the cables follow in M6.
 
+Built 2026-12-16 (`App/Routing/`) and compared with the drawing, every editor
+in light and dark. Added to what was drawn: "Remove…" in the device's header,
+a line above the sources when something is missing (the driver, a permission),
+"Other App…" among the sources, 32 and 64 channels, and taller cable cards
+for inputs with more than three channels. A muted source's button is red, as
+in the panel since 2026-12-16.
+
 ## Known risks
 
 1. Volume returns to 100% if the app dies (inherent to taps). Mitigation:
@@ -505,6 +552,6 @@ it comes with M5; the matrix and the cables follow in M6.
 3. Taps that deliver zeros (Apple bug). Watchdog rebuild with backoff.
 4. Echo cancellation and doubled capture in OBS or Discord. Default
    exclusions and a documented limitation.
-5. Driver not loading until reboot. Detect via protocol version and offer
-   "restart audio".
+5. Driver not loading until reboot. Detected (the file is there, the plug-in
+   is not) and said in the routing window.
 6. Attenuation on multichannel devices. Use per-device-stream taps.

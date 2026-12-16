@@ -34,16 +34,25 @@ Free and open source, for Apple Silicon Macs on macOS 26 and later.
 
 **Routing**
 
-- Virtual audio devices that other apps see as a microphone or speaker.
-- A visual editor to mix apps and microphones into those devices with cables.
-- Monitoring, to hear what a virtual device carries.
+- Virtual audio devices that other apps see as a microphone or speaker, up to
+  16 of them with 2 to 64 channels each.
+- Three ways to mix apps and microphones into them: a simple list, cables, or a
+  matrix of channels. Switch between them at any time.
+- A level for each source that is separate from the mixer: an app can be silent
+  in the room and heard in your stream.
+- Monitoring, to hear what a virtual device carries on any output.
+- A virtual device takes only what you route into it, unless you let other apps
+  play into it too.
+
+Virtual devices need a small audio driver. The app carries its installer and its
+remover and opens them when you ask; the mixer works without it.
 
 ## Permissions and privacy
 
 | Permission | Why |
 |---|---|
 | Audio access | Controlling or routing an app's sound means capturing it and playing it back. macOS asks before any app may do that. |
-| Microphone (optional) | Lets you route microphones and other inputs into virtual devices. |
+| Microphone (optional) | Needed for virtual devices, which macOS treats as microphones, and for routing real microphones into them. While you do that, macOS shows its orange dot. |
 | Accessibility (optional) | Lets the volume and mute keys control those outputs. The app looks only at the volume keys. |
 
 Audio is processed live on your Mac. It is never recorded or sent anywhere, and
@@ -90,11 +99,24 @@ xcodebuild test -project Wavelane.xcodeproj -scheme App -derivedDataPath build
   Mac. To avoid it, set the AirPods' "Connect to This Mac" option to "When Last
   Connected to This Mac".
 
+- "Let other apps play into it" keeps apps from using a virtual device by
+  accident. It is not a security lock.
+- Two virtual devices cannot be chained into each other.
+- Changing a virtual device's number of channels makes it disappear for a moment;
+  an app that is recording from it may have to be told to start again.
+
+## Uninstall
+
+If you installed the audio driver, remove it first: Settings → General →
+Virtual Devices → Remove. Then drag the app to the Trash.
+
 ## How it is built
 
 - `App`: the menu-bar interface, in SwiftUI and AppKit.
 - `Packages/AudioEngine`: finds devices and manages audio sessions, in Swift 6.
 - `Packages/AudioCore`: the realtime audio processing, in C++20.
+- `Driver`: the virtual devices, an audio server plug-in in C++ on libASPL.
+- `Installer`: the packages that install and remove the driver.
 
 The reasoning behind it is in [docs/design.md](docs/design.md), and the
 measurements in [docs/spikes.md](docs/spikes.md).
@@ -117,5 +139,5 @@ Wavelane is free, with no locked features. If it is useful to you, you can
 
 ## Licence
 
-[MIT](LICENSE). The development experiments in `Spikes` use
-[libASPL](https://github.com/gavv/libASPL), also under the MIT licence.
+[MIT](LICENSE). The audio driver, and the development experiments in `Spikes`,
+use [libASPL](https://github.com/gavv/libASPL), also under the MIT licence.

@@ -121,6 +121,9 @@ targets:
       - path: Vendor/libASPL/src
         excludes: ["**/*.json"]
         compilerFlags: ["-w"]
+      # Its licence asks to come along with every copy.
+      - path: Vendor/libASPL/LICENSE
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: WavelaneAudio
