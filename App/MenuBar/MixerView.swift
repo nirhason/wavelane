@@ -129,6 +129,10 @@ struct MixerView: View {
             .padding(.horizontal, -Glass.contentPadding)
             .frame(maxHeight: listHeight)
 
+            // Where the next app would stand, and outside what scrolls, so
+            // that it is in sight however long the list is.
+            AddAppRow { layout.isAddingApp = true }.padding(.top, 3)
+
             Divider().padding(.vertical, 10)
 
             footer
@@ -269,18 +273,6 @@ struct MixerView: View {
                 .accessibilityLabel(showHidden ? "Hide hidden apps" : "Show \(sections.hidden.count) hidden apps")
             }
             Spacer()
-            Button { layout.isAddingApp = true } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
-                    Text("Add Application…").font(.system(size: 11))
-                }
-                .foregroundStyle(Clear.quiet)
-                .padding(.horizontal, 4)
-                .frame(height: 22)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .help("Pin any app on this Mac, open or not")
             Menu {
                 if !sections.hidden.isEmpty {
                     Toggle("Show Hidden Apps", isOn: $showHidden)
@@ -303,6 +295,35 @@ struct MixerView: View {
             .fixedSize()
             .accessibilityLabel("Settings")
         }
+    }
+}
+
+/// The last line of the list of apps, laid out as one of its rows.
+private struct AddAppRow: View {
+    let action: () -> Void
+    @State private var pointed = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    // As large as an app's icon looks, in the room it has.
+                    .frame(width: 24, height: 24)
+                    .background(
+                        Color.primary.opacity(pointed ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .frame(width: 28)
+                Text("Add Application…").font(.system(size: 12.5))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(pointed ? Color.primary : Clear.quiet)
+            .frame(height: 34)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { pointed = $0 }
+        .help("Pin any app on this Mac, open or not")
     }
 }
 

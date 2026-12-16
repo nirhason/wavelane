@@ -86,9 +86,10 @@ enum Clear {
 
 /// How tall the panel's list of apps may grow before it scrolls.
 enum PanelMetrics {
-    /// Everything in the panel that is not the list: the system rows, the
-    /// dividers, the footer and the padding, with room for one notice.
-    static let chromeHeight: CGFloat = 300
+    /// Everything in the panel that is not the list: the system rows, "Add
+    /// Application", the dividers, the footer and the padding, with room for
+    /// one notice.
+    static let chromeHeight: CGFloat = 337
     /// About five rows, however small the screen.
     static let minimumListHeight: CGFloat = 180
 

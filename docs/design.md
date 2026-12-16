@@ -308,7 +308,9 @@ The rules that define it:
 - **Pins.** The pin is always on the icon: grey, and in the accent colour once
   pinned. A pinned app stays at the top whether or not it is open, dimmed
   while it is closed, and lights up the moment it opens. "Add Application…"
-  in the footer shows every app on the Mac in place of the mixer, with a
+  is the last line of the list of apps, laid out as one of its rows and
+  always in sight (moved from the footer, where it seemed to belong to
+  nothing: the owner, 2026-12-16). It shows every app on the Mac in place of the mixer, with a
   search field; a click pins one, open or not. An app that is not pinned
   still appears only once it plays.
 - **Outputs that cannot carry an app's sound yet** (those with inputs of their
