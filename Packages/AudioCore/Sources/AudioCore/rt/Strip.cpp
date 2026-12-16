@@ -20,6 +20,7 @@ struct EqBank {
     bool active = false;   // false: the sound passes untouched
     double preamp = 1.0;
     uint32_t count = 0;    // bands in use
+    uint32_t band_of[SC_EQ_BANDS] = {};  // which band each filter in use is
     EqBand bands[SC_EQ_BANDS] = {};
     double z1[kEqChannels][SC_EQ_BANDS] = {};
     double z2[kEqChannels][SC_EQ_BANDS] = {};
@@ -41,6 +42,8 @@ struct sc_strip {
     uint32_t eq_current = 0;                 // IO thread only; the bank in use
     sc_gain_ramp eq_mix;                     // IO thread only; 0 = the other bank, 1 = the one in use
     uint32_t eq_seen = 0;                    // IO thread only; the setting last taken
+    double next_sample_time = 0.0;           // IO thread only; where the next cycle should begin
+    bool has_sample_time = false;            // IO thread only
     // The setting on its way to the IO thread. The sequence number is odd
     // while it is being written, and the IO thread takes a setting only if
     // the number was even and the same before and after reading it.
@@ -83,6 +86,9 @@ constexpr double kEqHighestBand = 0.45;
 // A filter's memory smaller than this is silence, and is made exactly that.
 constexpr double kEqQuiet = 1.0e-15;
 constexpr double kPi = 3.14159265358979323846;
+// Two cycles further apart than this on the device's clock are not one
+// stretch of sound.
+constexpr double kGapSeconds = 0.05;
 
 inline float Magnitude(float x) SC_REALTIME { return x < 0.0f ? -x : x; }
 
@@ -210,6 +216,7 @@ void AdoptEq(sc_strip *strip, uint32_t fade_frames) SC_REALTIME {
         if ((mask & (1u << band)) == 0) {
             continue;
         }
+        next.band_of[count] = band;
         EqBand &into = next.bands[count++];
         into.b0 = strip->eq_coefficients[band][0].load();
         into.b1 = strip->eq_coefficients[band][1].load();
@@ -228,15 +235,46 @@ void AdoptEq(sc_strip *strip, uint32_t fade_frames) SC_REALTIME {
     if (!next.active && !was_active) {
         return; // from nothing to nothing
     }
-    for (uint32_t channel = 0; channel < kEqChannels; ++channel) {
-        for (uint32_t index = 0; index < SC_EQ_BANDS; ++index) {
-            next.z1[channel][index] = 0.0;
-            next.z2[channel][index] = 0.0;
+    // Each band starts from what the same band holds in the setting in use.
+    // A band that did not change then carries on exactly as it was: a
+    // boosted bass band takes tens of milliseconds to build up, far longer
+    // than the fade, and must not start from nothing because another band
+    // moved. A band that did change starts close to where it will settle.
+    const EqBank &now = strip->eq[strip->eq_current];
+    for (uint32_t index = 0; index < count; ++index) {
+        uint32_t from = SC_EQ_BANDS;
+        if (was_active) {
+            for (uint32_t other = 0; other < now.count; ++other) {
+                if (now.band_of[other] == next.band_of[index]) {
+                    from = other;
+                }
+            }
+        }
+        for (uint32_t channel = 0; channel < kEqChannels; ++channel) {
+            next.z1[channel][index] = from < SC_EQ_BANDS ? now.z1[channel][from] : 0.0;
+            next.z2[channel][index] = from < SC_EQ_BANDS ? now.z2[channel][from] : 0.0;
         }
     }
     strip->eq_current = 1 - strip->eq_current;
     strip->eq_mix.current = 0.0f;
     sc_gain_ramp_set_target(&strip->eq_mix, 1.0f, fade_frames);
+}
+
+// Forgets what the filters remember. For when the sound was interrupted:
+// what they hold then is the tail of something that ended a while ago, and
+// would come out at the start of whatever plays next.
+void ForgetEq(sc_strip *strip) SC_REALTIME {
+    for (EqBank &bank : strip->eq) {
+        if (!bank.active) {
+            continue;
+        }
+        for (uint32_t channel = 0; channel < kEqChannels; ++channel) {
+            for (uint32_t index = 0; index < SC_EQ_BANDS; ++index) {
+                bank.z1[channel][index] = 0.0;
+                bank.z2[channel][index] = 0.0;
+            }
+        }
+    }
 }
 
 // Once a sound has died away, makes what the filters remember of it exactly
@@ -355,6 +393,9 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
     }
 
     const bool has_input = in != nullptr && in_channels > 0;
+    if (!has_input) {
+        ForgetEq(strip);
+    }
     float input_peak = 0.0f;
     float output_peak = 0.0f;
     float limiter_low = 1.0f;
@@ -483,7 +524,7 @@ void sc_strip_process(sc_strip *strip, const float *in, uint32_t in_channels,
 
 OSStatus sc_strip_ioproc(AudioObjectID, const AudioTimeStamp *,
                          const AudioBufferList *input, const AudioTimeStamp *,
-                         AudioBufferList *output, const AudioTimeStamp *,
+                         AudioBufferList *output, const AudioTimeStamp *output_time,
                          void *client) SC_REALTIME {
     auto *strip = static_cast<sc_strip *>(client);
     if (strip == nullptr) {
@@ -513,6 +554,18 @@ OSStatus sc_strip_ioproc(AudioObjectID, const AudioTimeStamp *,
         auto *out = static_cast<float *>(main_out.mData);
         const uint32_t out_channels = main_out.mNumberChannels;
         const uint32_t out_frames = main_out.mDataByteSize / (sizeof(float) * out_channels);
+        // While nothing plays the system stops calling. A cycle that does
+        // not follow on from the one before, by the device's own clock,
+        // starts with the filters empty.
+        if (output_time != nullptr && (output_time->mFlags & kAudioTimeStampSampleTimeValid) != 0) {
+            const double began = output_time->mSampleTime;
+            const double late = began - strip->next_sample_time;
+            if (strip->has_sample_time && !(late < kGapSeconds * strip->sample_rate && late > -kGapSeconds * strip->sample_rate)) {
+                ForgetEq(strip);
+            }
+            strip->next_sample_time = began + static_cast<double>(out_frames);
+            strip->has_sample_time = true;
+        }
         const uint32_t rendered = in != nullptr && in_frames < out_frames ? in_frames : out_frames;
         sc_strip_process(strip, in, in_channels, out, out_channels, rendered);
         for (uint32_t i = rendered * out_channels; i < out_frames * out_channels; ++i) {

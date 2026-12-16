@@ -104,7 +104,9 @@ float sc_eq_band_frequency(uint32_t band);
 /// A change comes in over 10 ms. While the equaliser is in the path the
 /// limiter guards the output at any gain, since a boosted band can pass
 /// full scale by itself. A band at or above 45% of the sample rate is left
-/// out.
+/// out. What the filters remember is dropped when the sound is interrupted:
+/// on a cycle with no input, and on a cycle of sc_strip_ioproc that does not
+/// follow the one before on the device's clock.
 void sc_strip_set_eq(sc_strip *strip, const float gains_db[_Nonnull SC_EQ_BANDS], float preamp_db);
 
 /// Pure. How much the equaliser, set like this, raises or lowers a steady

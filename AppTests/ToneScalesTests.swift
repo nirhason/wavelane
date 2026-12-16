@@ -71,4 +71,43 @@ import Testing
         #expect(TonePresets.name(matching: Tone(equalizerOn: true, bands: bass.bands)) == bass.name)
         #expect(TonePresets.name(matching: Tone(equalizerOn: true, bands: [1, 2, 3])) == nil)
     }
+
+    // MARK: Keyboard
+
+    @Test func anArrowKeyMovesABandHalfADecibel() {
+        #expect(BandScale.nudged(0, by: 1) == 0.5)
+        #expect(BandScale.nudged(3, by: -1) == 2.5)
+        #expect(BandScale.nudged(-0.5, by: 1) == 0)
+    }
+
+    @Test func arrowKeysStopAtTheEnds() {
+        #expect(BandScale.nudged(12, by: 1) == 12)
+        #expect(BandScale.nudged(-11.75, by: -1) == -12)
+    }
+
+    // MARK: Which equaliser is open
+
+    private func app(_ id: String, exclusion: ExclusionReason? = nil, controllable: Bool = true) -> AppState {
+        AppState(
+            id: id, name: id, mainPID: 1, volume: 1, muted: false, pinned: false, hidden: false,
+            exclusion: exclusion, isPlaying: true, isPresent: true, status: .inactive, isControllable: controllable
+        )
+    }
+
+    @Test func theEqualiserStaysOpenWhileItsAppHasARow() {
+        #expect(ToneEditorChoice.kept("a", among: [app("a"), app("b")]) == "a")
+        #expect(ToneEditorChoice.kept(nil, among: [app("a")]) == nil)
+    }
+
+    /// An app that went away must not come back later with its equaliser
+    /// already open.
+    @Test func theEqualiserClosesForGoodWhenItsAppLeaves() {
+        #expect(ToneEditorChoice.kept("a", among: [app("b")]) == nil)
+        #expect(ToneEditorChoice.kept("a", among: []) == nil)
+    }
+
+    @Test func theEqualiserClosesWhenItsAppCanNoLongerBeChanged() {
+        #expect(ToneEditorChoice.kept("a", among: [app("a", exclusion: .user)]) == nil)
+        #expect(ToneEditorChoice.kept("a", among: [app("a", controllable: false)]) == nil)
+    }
 }

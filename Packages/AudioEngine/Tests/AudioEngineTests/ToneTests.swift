@@ -113,11 +113,12 @@ import Testing
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("tone-tests-\(UUID().uuidString)", isDirectory: true)
 
+    let clock = FakeClock()
+
     private func makeEngine(_ builder: FakeSessionBuilder) async -> Engine {
         let hal = FakeHAL(defaultOutput: "builtin")
         hal.simulateProcesses([Self.music])
         let probe = FakeProbe()
-        let clock = FakeClock()
         let engine = Engine(
             hal: hal, sessions: builder, store: ConfigStore(directory: directory),
             now: { [clock] in clock.now }, debounce: .milliseconds(20),
@@ -147,8 +148,13 @@ import Testing
 
         // Back to nothing: the strip goes and the app is left alone again.
         await engine.apply(.setAppTone("com.apple.Music", Tone()))
-        #expect(builder.sessions.first?.stopCount == 1)
         #expect(ConfigStore(directory: directory).load().apps["com.apple.Music"] == nil)
+        #expect(builder.sessions.first?.setToneCalls.last == Tone())
+        // A moment later, so that dragging a band through the middle does
+        // not stop and start the sound.
+        clock.advance(by: Engine.lingerPeriod + .seconds(1))
+        await engine.tick()
+        #expect(builder.sessions.first?.stopCount == 1)
     }
 
     @Test func aToneOutOfRangeIsBroughtInByTheEngine() async {

@@ -10,8 +10,13 @@ public enum GraphPlanner {
     public static let meterLimit = 12
 
     /// The sessions the settings call for, whether or not we may capture yet.
+    ///
+    /// `keeping`: apps whose strip stays although their settings no longer
+    /// call for one. A slider dragged through 100% passes through "nothing
+    /// to do", and stopping and starting the strip there would be heard.
     public static func wants(
-        config: Config, snapshot: HALSnapshot, panelOpen: Bool = false, ownPID: Int32 = getpid()
+        config: Config, snapshot: HALSnapshot, panelOpen: Bool = false, ownPID: Int32 = getpid(),
+        keeping: Set<String> = []
     ) -> [SessionSpec] {
         // Untouched audio is never captured: full level and unmuted plans nothing.
         var deviceSession: (device: DeviceInfo, gain: Float)?
@@ -37,7 +42,7 @@ public enum GraphPlanner {
             let target = redirectTarget(settings, from: source, in: snapshot)
             guard let device = target ?? source, device.supportsAppSessions else { continue }
 
-            if settings.changesSound || target != nil {
+            if settings.changesSound || target != nil || keeping.contains(group.bundleID) {
                 var gain = settings.muted ? 0 : BoostMapping.gain(forVolume: settings.volume)
                 if let deviceSession, deviceSession.device.uid == source?.uid {
                     // The strip mutes the app where it plays, so that
@@ -81,10 +86,10 @@ public enum GraphPlanner {
     /// permission is known to be granted.
     public static func plan(
         config: Config, snapshot: HALSnapshot, permission: CapturePermission,
-        panelOpen: Bool = false, ownPID: Int32 = getpid()
+        panelOpen: Bool = false, ownPID: Int32 = getpid(), keeping: Set<String> = []
     ) -> [SessionSpec] {
         permission == .granted
-            ? wants(config: config, snapshot: snapshot, panelOpen: panelOpen, ownPID: ownPID) : []
+            ? wants(config: config, snapshot: snapshot, panelOpen: panelOpen, ownPID: ownPID, keeping: keeping) : []
     }
 
     /// Whether the app is left alone: the user's own answer when there is

@@ -16,7 +16,7 @@ import SwiftUI
 ///     pin <app id> <0|1>
 ///     hide <app id> <0|1>
 ///     leave-safe-mode
-///     eq <app id> [ten gains in dB, comma separated]   none turns it off
+///     eq <app id> [ten gains in dB, comma separated]   none turns it off, "reset" forgets them
 ///     balance <app id> <-1...1>
 ///     output <app id> [device uid]        send an app to an output, or back
 ///     save-profile <name> / apply-profile <name> / delete-profile <name>
@@ -65,6 +65,9 @@ final class DebugRemote {
         case "apply-profile": model.send(.applyProfile(String(line.dropFirst("apply-profile ".count))))
         case "delete-profile": model.send(.deleteProfile(String(line.dropFirst("delete-profile ".count))))
         case "prefer": model.send(.setOutputPriority(line.dropFirst("prefer".count).split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }))
+        case "eq" where value == "reset":
+            // Forgets the bands and the balance altogether.
+            model.send(.setAppTone(id, Tone()))
         case "eq":
             // eq <app id> <ten gains in dB, comma separated>; none turns it off.
             let bands = value.split(separator: ",").compactMap { Float($0.trimmingCharacters(in: .whitespaces)) }

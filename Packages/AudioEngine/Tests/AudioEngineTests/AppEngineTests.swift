@@ -38,6 +38,12 @@ import Testing
 
     private var savedConfig: Config { ConfigStore(directory: directory).load() }
 
+    /// Long enough for a strip that is no longer called for to be let go.
+    private func lingerPasses(_ engine: Engine) async {
+        clock.advance(by: Engine.lingerPeriod + .seconds(1))
+        await engine.tick()
+    }
+
     private func apps(_ engine: Engine) async -> [AppState] { await engine.currentSnapshot().apps }
 
     // MARK: Rows
@@ -140,8 +146,10 @@ import Testing
         let (engine, _) = await makeEngine([Self.music])
         await engine.apply(.setAppVolume(Self.musicID, 0.5))
         await engine.apply(.setAppVolume(Self.musicID, 1))
-        #expect(builder.sessions.first?.stopCount == 1)
         #expect(savedConfig.apps.isEmpty)
+        // The strip goes a moment later, not on the spot.
+        await lingerPasses(engine)
+        #expect(builder.sessions.first?.stopCount == 1)
         #expect(await apps(engine).first?.status == .inactive)
     }
 
@@ -173,6 +181,8 @@ import Testing
         await engine.apply(.setAppMuted(Self.musicID, true))
         #expect(builder.sessions.map(\.spec.gain) == [0])
         await engine.apply(.setAppMuted(Self.musicID, false))
+        #expect(builder.sessions.first?.spec.gain == 1)
+        await lingerPasses(engine)
         #expect(builder.sessions.first?.stopCount == 1)
     }
 
@@ -302,6 +312,7 @@ import Testing
 
         await engine.apply(.setPanelOpen(false))
         await engine.apply(.setAppVolume(Self.musicID, 1))
+        await lingerPasses(engine)
         #expect(engine.meters.read().isEmpty)
     }
 
@@ -378,5 +389,59 @@ import Testing
         hal.simulateProcesses([app, Self.safariHelper, second])
         for _ in 1...Engine.ticksPerRefresh { await engine.tick() }
         #expect(builder.sessions.first?.setProcessesCalls == [[100, 205, 206]])
+    }
+
+    // MARK: A strip lingers
+
+    private var strips: [FakeSession] { builder.sessions.filter { $0.spec.kind == .app } }
+
+    /// A slider dragged through 100% passes through "nothing to do". The
+    /// strip stays for a moment, so that the drag does not stop and start
+    /// the sound.
+    @Test func aStripStaysAMomentAfterItsAppGoesBackToPlain() async {
+        let (engine, _) = await makeEngine([Self.music])
+        await engine.apply(.setAppVolume(Self.musicID, 0.5))
+        await engine.apply(.setAppVolume(Self.musicID, 1))
+        #expect(strips.count == 1)
+        #expect(strips.first?.stopCount == 0)
+        #expect(strips.first?.spec.gain == 1)
+        // The settings are plain all the same, and are not kept.
+        #expect(savedConfig.apps[Self.musicID] == nil)
+
+        clock.advance(by: .seconds(1))
+        await engine.tick()
+        #expect(strips.first?.stopCount == 0)
+        clock.advance(by: Engine.lingerPeriod)
+        await engine.tick()
+        #expect(strips.first?.stopCount == 1)
+    }
+
+    @Test func draggingThroughFullVolumeNeverRebuilds() async {
+        let (engine, _) = await makeEngine([Self.music])
+        for volume: Float in [0.9, 1, 1.1, 1, 0.95] {
+            await engine.apply(.setAppVolume(Self.musicID, volume))
+        }
+        #expect(strips.count == 1)
+        #expect(strips.first?.stopCount == 0)
+    }
+
+    /// "Leave it alone" means now.
+    @Test func leavingAnAppAloneStopsItsStripAtOnce() async {
+        let (engine, _) = await makeEngine([Self.music])
+        await engine.apply(.setAppVolume(Self.musicID, 0.5))
+        await engine.apply(.setAppVolume(Self.musicID, 1))
+        await engine.apply(.setAppExcluded(Self.musicID, true))
+        #expect(strips.first?.stopCount == 1)
+    }
+
+    /// An app that was changed again while its strip lingered keeps it.
+    @Test func aStripThatIsWantedAgainIsNotStoppedLater() async {
+        let (engine, _) = await makeEngine([Self.music])
+        await engine.apply(.setAppVolume(Self.musicID, 0.5))
+        await engine.apply(.setAppVolume(Self.musicID, 1))
+        await engine.apply(.setAppVolume(Self.musicID, 0.7))
+        clock.advance(by: .seconds(30))
+        await engine.tick()
+        #expect(strips.first?.stopCount == 0)
     }
 }

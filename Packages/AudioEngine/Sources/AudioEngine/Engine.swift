@@ -181,6 +181,11 @@ public actor Engine {
     /// How long after waking, or after the audio service restarted, the
     /// order of preferred outputs is left out of it.
     static let priorityQuietPeriod: Duration = .seconds(30)
+    /// How long an app's strip is kept after its settings stopped calling
+    /// for one.
+    static let lingerPeriod: Duration = .seconds(3)
+    /// Apps whose strip is being kept that way, and until when.
+    private var lingering: [String: ContinuousClock.Instant] = [:]
     /// The profile the user last saved or applied: of several that match
     /// what the apps sound like, this is the one shown as active.
     private var chosenProfile: String?
@@ -277,6 +282,11 @@ public actor Engine {
             self.ticks += 1
             if self.ticks % Self.ticksPerRefresh == 0, !(await self.reconciler.running.isEmpty) {
                 self.refreshHAL()
+                await self.replan()
+            }
+            let done = self.lingering.filter { self.now() >= $0.value }.map(\.key)
+            if !done.isEmpty {
+                for id in done { self.lingering[id] = nil }
                 await self.replan()
             }
             let observed = await self.watchdog.tick()
@@ -509,6 +519,12 @@ public actor Engine {
         // Settings that say nothing are not kept; the remembered name alone is not a setting.
         let stored = settings.isDefault ? nil : settings
         guard stored != config.apps[id] else { return }
+        // A strip that is no longer called for stays a moment: see `lingerPeriod`.
+        if settings.changesSound {
+            lingering[id] = nil
+        } else if before.changesSound {
+            lingering[id] = now() + Self.lingerPeriod
+        }
         config.apps[id] = stored
         try? store.save(config)
         await replan()
@@ -620,14 +636,17 @@ public actor Engine {
             await reconciler.reconcile([])
             return
         }
-        let wanted = GraphPlanner.wants(config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID)
+        let keeping = Set(lingering.keys)
+        let wanted = GraphPlanner.wants(
+            config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID, keeping: keeping
+        )
         needsPermission = !wanted.isEmpty && permission != .granted
         // The answer has to be known before a session that mutes other apps
         // is started; the probe finds it out and comes back here.
         if needsPermission, permission == .notRequested, probeIsDue { startProbe(recheck: false) }
         plan = GraphPlanner.plan(
             config: config, snapshot: halState, permission: permission, panelOpen: panelOpen, ownPID: ownPID
-        )
+        , keeping: keeping)
         let failures = await reconciler.reconcile(plan)
         if failures.contains(where: { $0.error as? SessionError == .permissionDenied }) {
             permission = .denied

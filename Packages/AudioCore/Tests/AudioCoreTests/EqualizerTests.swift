@@ -1,4 +1,5 @@
 import AudioCore
+import CoreAudio
 import Foundation
 import Testing
 
@@ -147,6 +148,97 @@ import Testing
         var stats = sc_strip_stats()
         sc_strip_read_stats(strip, &stats)
         #expect(stats.limiter_reduction < 1)
+    }
+
+    /// A boosted bass band takes tens of milliseconds to build up. Moving
+    /// another band must not make it start again from nothing.
+    @Test func changingOneBandDoesNotDisturbAnother() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        sc_strip_set_eq(strip, gains([0: 12]), 0)
+        // Thirty whole waves, 1536 samples each, so that what is played
+        // next carries on exactly where this left off.
+        let tone = Array(sine(31.25, amplitude: 0.05, seconds: 1)[0..<(30 * 1536)])
+        let steady = run(strip, tone)
+        let before = rms(steady[(steady.count - 3072)...])   // two whole waves
+        for step in 1...6 {
+            sc_strip_set_eq(strip, gains([0: 12, 5: Float(step)]), 0)
+            let output = run(strip, Array(tone[0..<3072]))
+            #expect(abs(rms(output[...]) / before - 1) < 0.01, "after change \(step): \(rms(output[...]) / before)")
+        }
+    }
+
+    /// Sending the setting that is already in use is not a change.
+    @Test func theSameSettingAgainChangesNothing() {
+        let plain = makeStrip(), resent = makeStrip()
+        defer { sc_strip_destroy(plain); sc_strip_destroy(resent) }
+        let set = gains([0: 12, 3: -4, 8: 5])
+        sc_strip_set_eq(plain, set, -2)
+        sc_strip_set_eq(resent, set, -2)
+        let tone = sine(50, amplitude: 0.05, seconds: 0.5)
+        #expect(run(plain, tone) == run(resent, tone))
+        sc_strip_set_eq(resent, set, -2)
+        #expect(run(plain, tone) == run(resent, tone))
+    }
+
+    /// With nothing coming in there is nothing to remember: what the
+    /// filters held of an old sound must not come out when sound returns.
+    @Test func aBreakInTheInputEmptiesTheFilters() {
+        let strip = makeStrip()
+        defer { sc_strip_destroy(strip) }
+        sc_strip_set_eq(strip, gains([0: 12]), 0)
+        _ = run(strip, sine(31.25, amplitude: 0.2, seconds: 1))
+        var output = [Float](repeating: 9, count: 512)
+        sc_strip_process(strip, nil, 0, &output, 1, 512)
+        #expect(output.allSatisfy { $0 == 0 })
+        let silence = [Float](repeating: 0, count: 512)
+        #expect(run(strip, silence).allSatisfy { $0 == 0 })
+    }
+
+    /// One cycle of the audio callback, mono in and mono out, at a time on
+    /// the device's clock.
+    private func cycle(_ strip: OpaquePointer, _ samples: [Float], at sampleTime: Double) -> [Float] {
+        var inSamples = samples
+        var outSamples = [Float](repeating: 9, count: samples.count)
+        let byteSize = UInt32(samples.count * MemoryLayout<Float>.size)
+        inSamples.withUnsafeMutableBytes { inBytes in
+            outSamples.withUnsafeMutableBytes { outBytes in
+                let input = AudioBufferList.allocate(maximumBuffers: 1)
+                let output = AudioBufferList.allocate(maximumBuffers: 1)
+                defer { free(input.unsafeMutablePointer); free(output.unsafeMutablePointer) }
+                input[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: byteSize, mData: inBytes.baseAddress)
+                output[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: byteSize, mData: outBytes.baseAddress)
+                var time = AudioTimeStamp()
+                time.mSampleTime = sampleTime
+                time.mFlags = .sampleTimeValid
+                _ = sc_strip_ioproc(
+                    0, &time, input.unsafePointer, &time, output.unsafeMutablePointer, &time,
+                    UnsafeMutableRawPointer(strip)
+                )
+            }
+        }
+        return outSamples
+    }
+
+    /// While nothing plays the system stops calling. When it calls again,
+    /// seconds later, the tail of the old sound must not come out first.
+    @Test func aGapInTheCallbacksEmptiesTheFilters() {
+        let tone = sine(31.25, amplitude: 0.2, seconds: 1)
+        let silence = [Float](repeating: 0, count: 512)
+
+        // Without a gap the bass rings on into the next cycle, as it should.
+        let running = makeStrip()
+        defer { sc_strip_destroy(running) }
+        sc_strip_set_eq(running, gains([0: 12]), 0)
+        _ = cycle(running, tone, at: 0)
+        #expect(cycle(running, silence, at: Double(tone.count)).contains { $0 != 0 })
+
+        // After five seconds without a call it does not.
+        let paused = makeStrip()
+        defer { sc_strip_destroy(paused) }
+        sc_strip_set_eq(paused, gains([0: 12]), 0)
+        _ = cycle(paused, tone, at: 0)
+        #expect(cycle(paused, silence, at: Double(tone.count) + 5 * Self.rate).allSatisfy { $0 == 0 })
     }
 
     @Test func silenceComesOutAsExactSilence() {

@@ -124,8 +124,19 @@ struct BandSlider: View {
 
     @State private var dragging = false
     @State private var hovering = false
+    @FocusState private var focused: Bool
     private let thumb: CGFloat = 12
     private let height: CGFloat = 70
+
+    private var showsValue: Bool { dragging || hovering || focused }
+
+    private func nudge(_ steps: Int) {
+        let moved = BandScale.nudged(decibels, by: steps)
+        guard moved != decibels else { return }
+        onEditingChanged(true)
+        decibels = moved
+        onEditingChanged(false)
+    }
 
     var body: some View {
         VStack(spacing: 3) {
@@ -148,6 +159,7 @@ struct BandSlider: View {
                         .fill(.white)
                         .shadow(color: .black.opacity(0.28), radius: 1.5, y: 1)
                         .overlay(Circle().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5))
+                        .overlay(Circle().stroke(Clear.accent, lineWidth: focused ? 2.5 : 0).padding(-2.5))
                         .frame(width: thumb, height: thumb)
                         .scaleEffect(dragging ? 1.12 : 1)
                         .offset(y: y - thumb / 2)
@@ -171,15 +183,26 @@ struct BandSlider: View {
                 )
             }
             .frame(height: height)
-            Text(dragging || hovering ? BandScale.text(decibels).replacingOccurrences(of: " dB", with: "") : caption)
+            Text(showsValue ? BandScale.text(decibels).replacingOccurrences(of: " dB", with: "") : caption)
                 .font(.system(size: 9).monospacedDigit())
-                .foregroundStyle(dragging || hovering ? .primary : .secondary)
+                .foregroundStyle(showsValue ? .primary : .secondary)
                 .lineLimit(1)
                 .fixedSize()
                 .frame(height: 11)
         }
         .frame(maxWidth: .infinity)
         .onHover { hovering = $0 }
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.upArrow, .rightArrow], phases: [.down, .repeat]) { _ in
+            nudge(1)
+            return .handled
+        }
+        .onKeyPress(keys: [.downArrow, .leftArrow], phases: [.down, .repeat]) { _ in
+            nudge(-1)
+            return .handled
+        }
         .accessibilityRepresentation {
             Slider(
                 value: Binding(get: { Double(decibels) }, set: { decibels = Float($0) }),

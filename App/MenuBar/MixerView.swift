@@ -81,6 +81,7 @@ struct MixerView: View {
         .padding(Glass.contentPadding)
         .frame(width: Glass.panelWidth)
         .onAppear { if toneEditor == nil { toneEditor = equalizerOpenFor } }
+        .onChange(of: ToneEditorChoice.kept(toneEditor, among: snapshot.apps)) { _, kept in toneEditor = kept }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeightChange($0) }
     }
 
@@ -134,7 +135,7 @@ struct MixerView: View {
 
     /// An app's row and, when asked for, its equaliser under it.
     @ViewBuilder private func appRow(_ app: AppState) -> some View {
-        let open = toneEditor == app.id && app.exclusion == nil && app.isControllable
+        let open = ToneEditorChoice.kept(toneEditor, among: [app]) != nil
         AppRow(app: app, model: model, meters: meters, isEditingTone: open) {
             toneEditor = toneEditor == app.id ? nil : app.id
         }

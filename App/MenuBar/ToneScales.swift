@@ -18,6 +18,12 @@ enum BandScale {
         return (exact * 2).rounded() / 2
     }
 
+    /// An arrow key: half a decibel a press, stopping at the ends.
+    static func nudged(_ decibels: Float, by steps: Int) -> Float {
+        let moved = ((decibels + Float(steps) * 0.5) * 2).rounded() / 2
+        return min(Tone.maximumDecibels, max(-Tone.maximumDecibels, moved))
+    }
+
     /// Where the thumb's centre is for this gain.
     static func y(for decibels: Float, height: CGFloat, inset: CGFloat) -> CGFloat {
         let travel = max(0, height - inset * 2)
@@ -36,6 +42,17 @@ enum BandScale {
         let size = abs(decibels)
         let number = size == size.rounded() ? String(Int(size)) : String(format: "%.1f", size)
         return "\(decibels > 0 ? "+" : "−")\(number) dB"
+    }
+}
+
+/// Which app's equaliser is open under its row.
+enum ToneEditorChoice {
+    /// The choice, as long as that app still has a row that can be
+    /// changed. An app that leaves the list takes the choice with it, so
+    /// that it does not come back later with its equaliser already open.
+    static func kept(_ id: String?, among apps: [AppState]) -> String? {
+        guard let id, let app = apps.first(where: { $0.id == id }) else { return nil }
+        return app.exclusion == nil && app.isControllable ? id : nil
     }
 }
 
