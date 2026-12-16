@@ -71,6 +71,9 @@ public enum EngineCommand: Sendable, Equatable {
     case setAppHidden(String, Bool)
     /// Leave the app alone (never tap it), or stop leaving it alone.
     case setAppExcluded(String, Bool)
+    /// Send the app's sound to this output, or, with nil, let it play
+    /// wherever the app itself plays.
+    case setAppOutput(String, DeviceUID?)
     /// Try again after an app's strip was quarantined.
     case retryApp(String)
     /// The mixer panel opened or closed. Level meters run only while it is open.
@@ -354,6 +357,9 @@ public actor Engine {
             // Only an answer that differs from the default is the user's own.
             let byDefault = ExclusionPolicy.defaultReason(forBundleID: id) != nil
             await updateApp(id) { $0.excluded = excluded == byDefault ? nil : excluded }
+        case let .setAppOutput(id, uid):
+            Log.engine.notice("app output: \(uid.map { Log.tag($0) } ?? "its own", privacy: .public)")
+            await updateApp(id) { $0.outputDeviceUID = uid?.isEmpty == false ? uid : nil }
         case let .retryApp(id):
             await retry { $0.kind == .app && $0.appID == id }
         case let .setPanelOpen(open):

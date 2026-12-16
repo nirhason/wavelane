@@ -22,10 +22,14 @@ public struct AppState: Sendable, Equatable, Identifiable {
     /// False while the app plays to an output this version cannot put a
     /// strip on (one that has inputs of its own).
     public var isControllable: Bool
+    /// The output the user sent the app to, plugged in or not; nil when the
+    /// app plays wherever it plays by itself.
+    public var outputDeviceUID: DeviceUID?
 
     public init(
         id: String, name: String, mainPID: Int32, volume: Float, muted: Bool, pinned: Bool, hidden: Bool,
-        exclusion: ExclusionReason?, isPlaying: Bool, isPresent: Bool, status: SessionStatus, isControllable: Bool
+        exclusion: ExclusionReason?, isPlaying: Bool, isPresent: Bool, status: SessionStatus, isControllable: Bool,
+        outputDeviceUID: DeviceUID? = nil
     ) {
         self.id = id
         self.name = name
@@ -39,6 +43,7 @@ public struct AppState: Sendable, Equatable, Identifiable {
         self.isPresent = isPresent
         self.status = status
         self.isControllable = isControllable
+        self.outputDeviceUID = outputDeviceUID
     }
 }
 
@@ -64,7 +69,8 @@ public enum AppLister {
                 exclusion: exclusion(group.bundleID, settings),
                 isPlaying: group.isPlaying, isPresent: true,
                 status: statuses[group.bundleID] ?? .inactive,
-                isControllable: GraphPlanner.outputDevice(of: group, in: snapshot)?.supportsAppSessions ?? false
+                isControllable: controllable(group, settings, snapshot),
+                outputDeviceUID: settings.outputDeviceUID
             ))
         }
         let present = Set(groups.map(\.bundleID))
@@ -73,10 +79,18 @@ public enum AppLister {
                 id: id, name: settings.name.isEmpty ? id : settings.name, mainPID: 0,
                 volume: settings.volume, muted: settings.muted, pinned: true, hidden: settings.hidden,
                 exclusion: exclusion(id, settings), isPlaying: false, isPresent: false,
-                status: .inactive, isControllable: true
+                status: .inactive, isControllable: true, outputDeviceUID: settings.outputDeviceUID
             ))
         }
         return rows.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+    }
+
+    /// A strip can run where the app is heard: the output it was sent to,
+    /// or else the one it plays to.
+    private static func controllable(_ group: AppGroup, _ settings: AppSettings, _ snapshot: HALSnapshot) -> Bool {
+        let source = GraphPlanner.outputDevice(of: group, in: snapshot)
+        let heard = GraphPlanner.redirectTarget(settings, from: source, in: snapshot) ?? source
+        return heard?.supportsAppSessions ?? false
     }
 
     /// Why the app is left alone: the user's own answer when there is one,

@@ -26,22 +26,32 @@ public enum GraphPlanner {
 
         for group in ProcessGrouper.groups(snapshot.processes, ownPID: ownPID) {
             let settings = config.apps[group.bundleID] ?? AppSettings()
-            let device = outputDevice(of: group, in: snapshot)
+            // Where the app plays by itself, and where the user sent it.
+            let source = outputDevice(of: group, in: snapshot)
             if isExcluded(group.bundleID, settings) {
-                if !ExclusionPolicy.excludedAppsFollowDeviceVolume, device?.uid == deviceSession?.device.uid {
+                if !ExclusionPolicy.excludedAppsFollowDeviceVolume, source?.uid == deviceSession?.device.uid {
                     leftOutOfDeviceTap += group.pids
                 }
                 continue
             }
-            guard let device, device.supportsAppSessions else { continue }
+            let target = redirectTarget(settings, from: source, in: snapshot)
+            guard let device = target ?? source, device.supportsAppSessions else { continue }
 
-            if settings.changesSound {
+            if settings.changesSound || target != nil {
                 var gain = settings.muted ? 0 : BoostMapping.gain(forVolume: settings.volume)
-                if let deviceSession, deviceSession.device.uid == device.uid {
+                if let deviceSession, deviceSession.device.uid == source?.uid {
+                    // The strip mutes the app where it plays, so that
+                    // output's own tap must not carry it as well.
+                    leftOutOfDeviceTap += group.pids
+                }
+                if let target {
+                    // Nothing else turns the app down on the output it was
+                    // sent to: the strip applies that output's own volume.
+                    gain *= softwareGain(of: target, config: config)
+                } else if let deviceSession, deviceSession.device.uid == device.uid {
                     // The strip takes the app out of the output's own tap, so
                     // it has to apply the output's volume itself.
                     gain *= deviceSession.gain
-                    leftOutOfDeviceTap += group.pids
                 }
                 strips.append(SessionSpec(
                     kind: .app, deviceUID: device.uid, sampleRate: device.sampleRate, gain: gain,
@@ -81,6 +91,21 @@ public enum GraphPlanner {
     /// one, otherwise the default for its kind of app.
     public static func isExcluded(_ bundleID: String, _ settings: AppSettings) -> Bool {
         settings.excluded ?? (ExclusionPolicy.defaultReason(forBundleID: bundleID) != nil)
+    }
+
+    /// The output the user sent the app to, when that is somewhere else
+    /// than where it plays and a strip can run there. An output that is
+    /// unplugged is no target: the app stays where it is until it returns.
+    static func redirectTarget(_ settings: AppSettings, from source: DeviceInfo?, in snapshot: HALSnapshot) -> DeviceInfo? {
+        guard let target = snapshot.device(settings.outputDeviceUID), target.supportsAppSessions,
+              target.uid != source?.uid else { return nil }
+        return target
+    }
+
+    /// What an output's saved software volume makes of a sound played there.
+    static func softwareGain(of device: DeviceInfo, config: Config) -> Float {
+        guard device.supportsSoftwareVolume, let volume = config.softwareVolume[device.uid] else { return 1 }
+        return volume.muted ? 0 : VolumeTaper.gain(forSlider: volume.level)
     }
 
     /// Where the app is heard: the one device it plays to. An app that has

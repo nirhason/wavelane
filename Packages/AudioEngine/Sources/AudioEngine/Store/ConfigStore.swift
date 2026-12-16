@@ -12,10 +12,13 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var excluded: Bool?
     /// The app's name when it was last seen, to show while it is not running.
     public var name: String
+    /// The output the user sent this app to; nil plays wherever the app
+    /// itself plays. Kept while that output is unplugged. Since version 3.
+    public var outputDeviceUID: DeviceUID?
 
     public init(
         volume: Float = 1, muted: Bool = false, pinned: Bool = false, hidden: Bool = false,
-        excluded: Bool? = nil, name: String = ""
+        excluded: Bool? = nil, name: String = "", outputDeviceUID: DeviceUID? = nil
     ) {
         self.volume = volume
         self.muted = muted
@@ -23,10 +26,12 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.hidden = hidden
         self.excluded = excluded
         self.name = name
+        self.outputDeviceUID = outputDeviceUID
     }
 
     private enum CodingKeys: String, CodingKey {
         case volume, muted, pinned, hidden, excluded, name
+        case outputDeviceUID = "outputDevice"
     }
 
     public init(from decoder: Decoder) throws {
@@ -37,12 +42,13 @@ public struct AppSettings: Codable, Sendable, Equatable {
         hidden = try container.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         excluded = try container.decodeIfPresent(Bool.self, forKey: .excluded)
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        outputDeviceUID = try container.decodeIfPresent(DeviceUID.self, forKey: .outputDeviceUID)
     }
 
     /// True when these settings say nothing an app would not have anyway.
     /// The remembered name alone is not a setting.
     public var isDefault: Bool {
-        volume == 1 && !muted && !pinned && !hidden && excluded == nil
+        volume == 1 && !muted && !pinned && !hidden && excluded == nil && outputDeviceUID == nil
     }
 
     /// Whether the strip changes what the app sounds like.
@@ -62,7 +68,7 @@ public struct Config: Codable, Sendable, Equatable {
         }
     }
 
-    public static let current = 2
+    public static let current = 3
 
     public var version: Int
     /// Software volume per output device that has no hardware volume.
@@ -113,6 +119,7 @@ public struct Config: Codable, Sendable, Equatable {
         copy.apps = apps.reduce(into: [:]) { result, entry in
             var settings = entry.value
             settings.volume = settings.volume.isFinite ? min(BoostMapping.maximum, max(0, settings.volume)) : 1
+            if settings.outputDeviceUID?.isEmpty == true { settings.outputDeviceUID = nil }
             if !entry.key.isEmpty, !settings.isDefault { result[entry.key] = settings }
         }
         copy.softwareVolume = softwareVolume.mapValues { entry in
