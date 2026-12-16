@@ -100,6 +100,23 @@ hardware volume.
 System-wide EQ, balance and gain are linear, so the same chain in every
 session on a device equals applying it to the sum. No mix bus is needed.
 
+An output's own equaliser and balance (2026-12-16) are a second stage in
+the strip, after the app's own: ten more bands and one more balance, set
+with `sc_strip_set_output_eq` and `sc_strip_set_output_balance`. The
+output's session runs that stage alone; each app's strip on the output
+runs both. The rules follow the output's software volume:
+
+- The tone belongs to the output, by device, and is heard while that
+  output is the one in use, and by apps sent to it with Play On.
+- An output with a volume of its own gets a session of ours only while its
+  tone says something (gain 1, hardware volume untouched), and for three
+  seconds after it stops saying anything.
+- An output with inputs of its own gets none, like strips.
+- An app that plays, by its own choice, to an output that is not the one
+  in use is not given that output's tone: nothing of ours runs there for
+  the other apps either.
+- Profiles do not hold it: a profile is what the apps sound like.
+
 An untouched app is never tapped. A meter-only session (`CATapUnmuted`,
 input only) runs only while the panel is open. One exception, of three
 seconds: a strip stays that long after its app's settings go back to
