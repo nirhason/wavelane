@@ -18,7 +18,10 @@ enum OutputNotice: Equatable {
             return volumeIsOurs ? .needsAccessForVolume : .needsAccessForTone
         }
         if case .quarantined = snapshot.softwareVolumeStatus {
-            return volumeIsOurs ? .volumeStopped : .toneStopped
+            // At full level, unmuted, the volume asks for nothing: the
+            // session is there for the tone alone.
+            let volumeIsHeard = volumeIsOurs && (snapshot.output.muted || snapshot.output.level < 1)
+            return volumeIsHeard || !toneIsHeard ? .volumeStopped : .toneStopped
         }
         return nil
     }
@@ -28,7 +31,7 @@ enum OutputNotice: Equatable {
         case .needsAccessForVolume: "Wavelane needs audio access to change the volume"
         case .needsAccessForTone: "Wavelane needs audio access to change the sound"
         case .volumeStopped: "Software volume stopped responding"
-        case .toneStopped: "The equalizer stopped responding"
+        case .toneStopped: "Equalizer and balance stopped responding"
         }
     }
 }

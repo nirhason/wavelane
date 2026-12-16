@@ -92,10 +92,10 @@ final class SampleEngine: @unchecked Sendable {
                 case .input: snapshot.input.deviceUID = uid
                 case .systemOutput: snapshot.systemOutputUID = uid
                 }
-            case let .setOutputLevel(level):
+            case let .setOutputLevel(level, _):
                 snapshot.output.level = min(1, max(0, level))
                 if level > 0 { snapshot.output.muted = false }
-            case let .setOutputMuted(muted): snapshot.output.muted = muted
+            case let .setOutputMuted(muted, _): snapshot.output.muted = muted
             case let .setOutputTone(tone, _): snapshot.outputTone = tone
             case let .stepOutputLevel(steps, fine):
                 snapshot.output.level = min(1, max(0, snapshot.output.level + Float(steps) / (fine ? 64 : 16)))

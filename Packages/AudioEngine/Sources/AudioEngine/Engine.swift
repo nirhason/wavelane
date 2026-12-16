@@ -89,8 +89,11 @@ public struct EngineSnapshot: Sendable, Equatable {
 
 public enum EngineCommand: Sendable, Equatable {
     case selectDevice(DeviceUID, role: DeviceRole)
-    case setOutputLevel(Float)
-    case setOutputMuted(Bool)
+    /// `of`, here and below: the output the command was meant for. One that
+    /// arrives after another output came into use is dropped; nil means the
+    /// output in use.
+    case setOutputLevel(Float, of: DeviceUID? = nil)
+    case setOutputMuted(Bool, of: DeviceUID? = nil)
     /// The equaliser and balance of the output in use.
     /// `of`: the output the tone was set for. A tone that arrives after
     /// another output came into use is dropped; nil means the output in use.
@@ -401,9 +404,11 @@ public actor Engine {
             try? hal.setDefaultDevice(uid, role: role)
             refreshHAL()
             await replan()
-        case let .setOutputLevel(level):
+        case let .setOutputLevel(level, device):
+            guard isOutputInUse(device) else { break }
             await setOutput(level: level)
-        case let .setOutputMuted(muted):
+        case let .setOutputMuted(muted, device):
+            guard isOutputInUse(device) else { break }
             await setOutput(muted: muted)
         case let .setOutputTone(tone, device):
             await setOutput(tone: tone, of: device)
@@ -502,6 +507,13 @@ public actor Engine {
         await publish()
     }
 
+    /// Whether a command meant for this output still means the output in
+    /// use. The output may have changed while the command was on its way;
+    /// nil is a command that named none.
+    private func isOutputInUse(_ intended: DeviceUID?) -> Bool {
+        intended == nil || intended == halState.defaultOutput
+    }
+
     private func setOutput(level raw: Float) async {
         guard raw.isFinite, let device = halState.device(halState.defaultOutput) else { return }
         let level = min(1, max(0, raw))
@@ -533,9 +545,8 @@ public actor Engine {
 
     private func setOutput(tone raw: Tone, of intended: DeviceUID?) async {
         guard !safeMode, let device = halState.device(halState.defaultOutput), device.supportsOutputTone else { return }
-        // A tone set for one output is never another's: the output in use
-        // may have changed while the command was on its way.
-        guard intended == nil || intended == device.uid else { return }
+        // A tone set for one output is never another's.
+        guard isOutputInUse(intended) else { return }
         let tone = raw.sanitized()
         // A tone that says nothing is not kept.
         let stored = tone == Tone() ? nil : tone

@@ -37,8 +37,11 @@ struct MixerView: View {
                     state: snapshot.output,
                     meter: { [meters] in meters.reading(MeterBoard.outputKey) },
                     onSelect: { model.send(.selectDevice($0, role: .output)) },
-                    onLevel: { level, final in sendLevel(.setOutputLevel(level), key: "output", final: final) },
-                    onMute: { model.send(.setOutputMuted($0)) },
+                    // Sent with the output they were meant for: see `setOutputTone`.
+                    onLevel: { [output = snapshot.output.deviceUID] level, final in
+                        sendLevel(.setOutputLevel(level, of: output), key: "output", final: final)
+                    },
+                    onMute: { [output = snapshot.output.deviceUID] in model.send(.setOutputMuted($0, of: output)) },
                     tone: snapshot.outputToneAvailable ? (
                         inUse: !snapshot.outputTone.isFlat, isEditing: outputToneOpen,
                         onToggle: { toneEditor = outputToneOpen ? nil : ToneEditorChoice.output }

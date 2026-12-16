@@ -330,6 +330,22 @@ import Testing
         #expect(builder.sessions.last?.spec.outputTone == bass)
     }
 
+    /// The same for the output's level and mute: a drag still on its way
+    /// when another output came into use is not that output's.
+    @Test func aLevelOrMuteMeantForAnotherOutputIsDropped() async {
+        let (engine, _) = await makeEngine(defaultOutput: "dell")
+        await engine.apply(.setOutputLevel(0.5))
+        await engine.apply(.setOutputLevel(0.2, of: "builtin"))
+        await engine.apply(.setOutputMuted(true, of: "builtin"))
+        #expect(await engine.currentSnapshot().output.level == 0.5)
+        #expect(await engine.currentSnapshot().output.muted == false)
+        #expect(savedConfig.softwareVolume == ["dell": .init(level: 0.5, muted: false)])
+
+        await engine.apply(.setOutputLevel(0.2, of: "dell"))
+        await engine.apply(.setOutputMuted(true, of: "dell"))
+        #expect(savedConfig.softwareVolume == ["dell": .init(level: 0.2, muted: true)])
+    }
+
     @Test func withSoftwareVolumeTheSessionStaysWhenTheToneGoes() async {
         let (engine, _) = await makeEngine(defaultOutput: "dell")
         await engine.apply(.setOutputLevel(0.5))

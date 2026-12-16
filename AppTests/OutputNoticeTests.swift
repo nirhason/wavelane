@@ -5,10 +5,10 @@ import Testing
 @Suite struct OutputNoticeTests {
     private func snapshot(
         control: VolumeControlKind, permission: CapturePermission = .granted, status: SessionStatus = .running,
-        tone: Tone = Tone(), toneAvailable: Bool = true
+        tone: Tone = Tone(), toneAvailable: Bool = true, level: Float = 0.5
     ) -> EngineSnapshot {
         var snapshot = EngineSnapshot(
-            devices: [], output: EndpointState(deviceUID: "out", level: 0.5, muted: false, control: control),
+            devices: [], output: EndpointState(deviceUID: "out", level: level, muted: false, control: control),
             input: EndpointState(deviceUID: nil, level: 0, muted: false, control: .unavailable),
             systemOutputUID: nil, capturePermission: permission, softwareVolumeStatus: status,
             superVolumeKeysEnabled: false
@@ -38,6 +38,12 @@ import Testing
     @Test func anEqualiserThatIsNotHeardSaysSo() {
         #expect(OutputNotice.choose(for: snapshot(control: .hardware, status: stopped, tone: bass)) == .toneStopped)
         #expect(OutputNotice.choose(for: snapshot(control: .hardware, permission: .denied, tone: bass)) == .needsAccessForTone)
+    }
+
+    /// At full level the volume asks for nothing: the session is there for
+    /// the tone, and the tone is what stopped.
+    @Test func atFullLevelItIsTheToneThatStopped() {
+        #expect(OutputNotice.choose(for: snapshot(control: .software, status: stopped, tone: bass, level: 1)) == .toneStopped)
     }
 
     /// With nothing of ours on the output there is nothing to report.
