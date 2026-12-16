@@ -45,6 +45,10 @@ public enum AudioLab {
             guard let device = try SystemHAL().snapshot().device(deviceUID) else {
                 throw SessionError.deviceNotFound(deviceUID)
             }
+            if scenario == "rest" {
+                try await rest(device, &report)
+                return report
+            }
             guard let tone = AudioObject.processObject(forPID: tonePID) else { throw SessionError.noProcesses }
             guard let own = AudioObject.processObject(forPID: getpid()) else { throw SessionError.noProcesses }
             let context = Context(device: device, tonePID: tonePID, tone: tone, own: own)
@@ -106,6 +110,42 @@ public enum AudioLab {
 
     /// The loudest sample since the previous reading.
     private static func peak(_ io: TapIO) -> Double { Double(io.stats().input_peak) }
+
+    // MARK: Letting go of the output in silence (by ear)
+
+    /// Turns the output down to a tenth for 26 s. For the first half audio
+    /// runs all the time, as it does now; after that the session rests
+    /// whenever a second has passed without sound. `Scripts/rest-by-ear.sh`
+    /// plays three tones into each half: if the last three start with a loud
+    /// tick that the first three do not have, resting lets sound through.
+    private static func rest(_ device: DeviceInfo, _ report: inout LabReport) async throws {
+        guard let own = AudioObject.processObject(forPID: getpid()) else { throw SessionError.noProcesses }
+        let tap = CATapDescription(excludingProcesses: [own], deviceUID: device.uid, stream: 0)
+        tap.muteBehavior = .mutedWhenTapped
+        let io = try TapIO(
+            tap: tap, name: SessionNaming.prefix + "lab-rest", outputDeviceUID: device.uid, sampleRate: device.sampleRate
+        )
+        defer { io.stop() }
+        io.setGain(0.1)
+        try io.start()
+        var silentReadings = 0
+        var isResting = false
+        var rests = 0
+        for reading in 0..<260 {
+            await pause(0.1)
+            let stats = io.stats()
+            report.series["callbacks", default: []].append(Double(stats.callbacks))
+            report.series["peak", default: []].append(Double(stats.input_peak))
+            if stats.input_peak > 0 { isResting = false }
+            silentReadings = stats.input_peak > 0 ? 0 : silentReadings + 1
+            if reading >= 130, silentReadings >= 10, !isResting {
+                try io.rest()
+                isResting = true
+                rests += 1
+            }
+        }
+        report.numbers["rests"] = Double(rests)
+    }
 
     // MARK: A session that only listens (spike 17)
 
