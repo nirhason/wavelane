@@ -108,6 +108,7 @@ final class SampleEngine: @unchecked Sendable {
             case let .retryApp(id): change(id) { $0.status = .running }
             case .leaveSafeMode: snapshot.safeMode = false
             case let .setOutputPriority(list): snapshot.outputPriority = list
+            case let .setAppTone(id, tone): edit(id) { $0.tone = tone }
             case let .saveProfile(name):
                 snapshot.profiles = Array(Set(snapshot.profiles + [name])).sorted()
                 snapshot.activeProfile = name

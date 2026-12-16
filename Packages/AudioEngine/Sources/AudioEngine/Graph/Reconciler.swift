@@ -178,6 +178,7 @@ actor Reconciler {
             let target = effective(spec)
             let current = session.spec
             if current.gain != target.gain { session.setGain(target.gain) }
+            if current.tone != target.tone { session.setTone(target.tone) }
             if current.processes != target.processes { session.setProcesses(target.processes) }
         }
     }

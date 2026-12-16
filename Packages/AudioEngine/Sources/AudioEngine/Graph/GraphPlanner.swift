@@ -55,7 +55,7 @@ public enum GraphPlanner {
                 }
                 strips.append(SessionSpec(
                     kind: .app, deviceUID: device.uid, sampleRate: device.sampleRate, gain: gain,
-                    appID: group.bundleID, processes: group.pids
+                    appID: group.bundleID, processes: group.pids, tone: settings.tone.applied
                 ))
             } else if panelOpen, group.isApp, group.isPlaying, meters.count < meterLimit {
                 meters.append(SessionSpec(

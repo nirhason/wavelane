@@ -106,6 +106,8 @@ public enum EngineCommand: Sendable, Equatable {
     /// The outputs the user prefers, most preferred first. Empty: the
     /// system chooses, as it does without this app.
     case setOutputPriority([DeviceUID])
+    /// The equaliser and balance of one app.
+    case setAppTone(String, Tone)
     /// Keep what every app sounds like now under this name.
     case saveProfile(String)
     /// Make every app sound as the profile says; apps it does not mention
@@ -400,6 +402,8 @@ public actor Engine {
                 $0.volume = clamped
                 if clamped > 0 { $0.muted = false }     // moving the slider un-mutes, as for the output
             }
+        case let .setAppTone(id, tone):
+            await updateApp(id) { $0.tone = tone.sanitized() }
         case let .setAppMuted(id, muted):
             await updateApp(id) { $0.muted = muted }
         case let .setAppPinned(id, pinned):

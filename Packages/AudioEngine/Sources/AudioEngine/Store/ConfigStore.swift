@@ -5,15 +5,17 @@ public struct AppSound: Codable, Sendable, Equatable {
     public var volume: Float
     public var muted: Bool
     public var outputDeviceUID: DeviceUID?
+    public var tone: Tone
 
-    public init(volume: Float = 1, muted: Bool = false, outputDeviceUID: DeviceUID? = nil) {
+    public init(volume: Float = 1, muted: Bool = false, outputDeviceUID: DeviceUID? = nil, tone: Tone = Tone()) {
         self.volume = volume
         self.muted = muted
         self.outputDeviceUID = outputDeviceUID
+        self.tone = tone
     }
 
     private enum CodingKeys: String, CodingKey {
-        case volume, muted
+        case volume, muted, tone
         case outputDeviceUID = "outputDevice"
     }
 
@@ -22,16 +24,17 @@ public struct AppSound: Codable, Sendable, Equatable {
         volume = try container.decodeIfPresent(Float.self, forKey: .volume) ?? 1
         muted = try container.decodeIfPresent(Bool.self, forKey: .muted) ?? false
         outputDeviceUID = try container.decodeIfPresent(DeviceUID.self, forKey: .outputDeviceUID)
+        tone = (try? container.decodeIfPresent(Tone.self, forKey: .tone)) ?? Tone()
     }
 
     /// True when this says nothing an app would not sound like anyway.
-    public var isDefault: Bool { volume == 1 && !muted && outputDeviceUID == nil }
+    public var isDefault: Bool { volume == 1 && !muted && outputDeviceUID == nil && tone == Tone() }
 
     /// Values a damaged file could carry, brought back in range.
     func sanitized() -> AppSound {
         AppSound(
             volume: volume.isFinite ? min(BoostMapping.maximum, max(0, volume)) : 1, muted: muted,
-            outputDeviceUID: outputDeviceUID?.isEmpty == true ? nil : outputDeviceUID
+            outputDeviceUID: outputDeviceUID?.isEmpty == true ? nil : outputDeviceUID, tone: tone.sanitized()
         )
     }
 }
@@ -51,11 +54,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// The output the user sent this app to; nil plays wherever the app
     /// itself plays. Kept while that output is unplugged. Since version 3.
     public var outputDeviceUID: DeviceUID?
+    /// The app's equaliser and balance.
+    public var tone: Tone
 
     public init(
         volume: Float = 1, muted: Bool = false, pinned: Bool = false, hidden: Bool = false,
-        excluded: Bool? = nil, name: String = "", outputDeviceUID: DeviceUID? = nil
+        excluded: Bool? = nil, name: String = "", outputDeviceUID: DeviceUID? = nil, tone: Tone = Tone()
     ) {
+        self.tone = tone
         self.volume = volume
         self.muted = muted
         self.pinned = pinned
@@ -66,7 +72,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case volume, muted, pinned, hidden, excluded, name
+        case volume, muted, pinned, hidden, excluded, name, tone
         case outputDeviceUID = "outputDevice"
     }
 
@@ -79,26 +85,28 @@ public struct AppSettings: Codable, Sendable, Equatable {
         excluded = try container.decodeIfPresent(Bool.self, forKey: .excluded)
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
         outputDeviceUID = try container.decodeIfPresent(DeviceUID.self, forKey: .outputDeviceUID)
+        tone = (try? container.decodeIfPresent(Tone.self, forKey: .tone)) ?? Tone()
     }
 
     /// The part of these settings that a profile keeps.
     public var sound: AppSound {
-        get { AppSound(volume: volume, muted: muted, outputDeviceUID: outputDeviceUID) }
+        get { AppSound(volume: volume, muted: muted, outputDeviceUID: outputDeviceUID, tone: tone) }
         set {
             volume = newValue.volume
             muted = newValue.muted
             outputDeviceUID = newValue.outputDeviceUID
+            tone = newValue.tone
         }
     }
 
     /// True when these settings say nothing an app would not have anyway.
     /// The remembered name alone is not a setting.
     public var isDefault: Bool {
-        volume == 1 && !muted && !pinned && !hidden && excluded == nil && outputDeviceUID == nil
+        volume == 1 && !muted && !pinned && !hidden && excluded == nil && outputDeviceUID == nil && tone == Tone()
     }
 
     /// Whether the strip changes what the app sounds like.
-    public var changesSound: Bool { muted || volume != 1 }
+    public var changesSound: Bool { muted || volume != 1 || !tone.isFlat }
 }
 
 /// Everything the user has chosen. Small on purpose: it is written whole.
@@ -190,6 +198,7 @@ public struct Config: Codable, Sendable, Equatable {
             var settings = entry.value
             settings.volume = settings.volume.isFinite ? min(BoostMapping.maximum, max(0, settings.volume)) : 1
             if settings.outputDeviceUID?.isEmpty == true { settings.outputDeviceUID = nil }
+            settings.tone = settings.tone.sanitized()
             if !entry.key.isEmpty, !settings.isDefault { result[entry.key] = settings }
         }
         copy.outputPriority = Self.cleaned(outputPriority)

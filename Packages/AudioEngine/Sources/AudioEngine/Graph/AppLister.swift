@@ -25,12 +25,15 @@ public struct AppState: Sendable, Equatable, Identifiable {
     /// The output the user sent the app to, plugged in or not; nil when the
     /// app plays wherever it plays by itself.
     public var outputDeviceUID: DeviceUID?
+    /// The app's equaliser and balance.
+    public var tone: Tone
 
     public init(
         id: String, name: String, mainPID: Int32, volume: Float, muted: Bool, pinned: Bool, hidden: Bool,
         exclusion: ExclusionReason?, isPlaying: Bool, isPresent: Bool, status: SessionStatus, isControllable: Bool,
-        outputDeviceUID: DeviceUID? = nil
+        outputDeviceUID: DeviceUID? = nil, tone: Tone = Tone()
     ) {
+        self.tone = tone
         self.id = id
         self.name = name
         self.mainPID = mainPID
@@ -70,7 +73,7 @@ public enum AppLister {
                 isPlaying: group.isPlaying, isPresent: true,
                 status: statuses[group.bundleID] ?? .inactive,
                 isControllable: controllable(group, settings, snapshot),
-                outputDeviceUID: settings.outputDeviceUID
+                outputDeviceUID: settings.outputDeviceUID, tone: settings.tone
             ))
         }
         let present = Set(groups.map(\.bundleID))
@@ -79,7 +82,7 @@ public enum AppLister {
                 id: id, name: settings.name.isEmpty ? id : settings.name, mainPID: 0,
                 volume: settings.volume, muted: settings.muted, pinned: true, hidden: settings.hidden,
                 exclusion: exclusion(id, settings), isPlaying: false, isPresent: false,
-                status: .inactive, isControllable: true, outputDeviceUID: settings.outputDeviceUID
+                status: .inactive, isControllable: true, outputDeviceUID: settings.outputDeviceUID, tone: settings.tone
             ))
         }
         return rows.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }

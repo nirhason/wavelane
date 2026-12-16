@@ -26,11 +26,14 @@ public struct SessionSpec: Sendable, Equatable {
     /// the processes left out of its tap, because a strip of their own
     /// renders them. Ascending.
     public var processes: [Int32]
+    /// The equaliser and balance, as they are heard. Applied live, like the gain.
+    public var tone: Tone
 
     public init(
         kind: Kind, deviceUID: DeviceUID, sampleRate: Double, gain: Float,
-        appID: String? = nil, processes: [Int32] = []
+        appID: String? = nil, processes: [Int32] = [], tone: Tone = Tone()
     ) {
+        self.tone = tone
         self.kind = kind
         self.deviceUID = deviceUID
         self.sampleRate = sampleRate
@@ -90,6 +93,8 @@ public struct MeterLevel: Sendable, Equatable {
 public protocol RunningSession: Sendable {
     var spec: SessionSpec { get }
     func setGain(_ gain: Float)
+    /// Changes the equaliser and balance of the running session.
+    func setTone(_ tone: Tone)
     /// Replaces the spec's process list on the running session, without a rebuild.
     func setProcesses(_ processes: [Int32])
     func health() -> SessionHealth
