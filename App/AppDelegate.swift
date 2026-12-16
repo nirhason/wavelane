@@ -122,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Launch flags used to capture screenshots during development.
     private func showDevelopmentAids(controller: StatusItemController) {
+        if CommandLine.arguments.contains("--dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
         if CommandLine.arguments.contains("--show-permissions") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [onboarding] in
                 onboarding?.show()
