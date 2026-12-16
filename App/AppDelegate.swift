@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: MixerModel?
     private var statusItemController: StatusItemController?
     private var mediaKeys: MediaKeyTap?
+    private var hotKeys: HotKeys?
+    private var settings: SettingsWindowController?
     private var onboarding: OnboardingWindowController?
     private let hud = VolumeHUD()
     private var permissionTimer: Timer?
@@ -45,6 +47,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if CommandLine.arguments.contains("--tour") { tour(controller.layout) }
             // The equaliser open under an app's row, and what a right click shows.
             if CommandLine.arguments.contains("--show-equalizer") { controller.layout.toneEditor = "com.google.Chrome" }
+            let settings = SettingsWindowController(
+                model: model, loginItem: nil, onShowPermissions: {}, onSaveProfile: { [weak controller] in controller?.saveProfile() }
+            )
+            self.settings = settings
+            controller.onShowSettings = { settings.show() }
+            hud.follow(model)
+            startHotKeys(model: model)
+            // `--show-settings <page>`
+            if let flag = CommandLine.arguments.firstIndex(of: "--show-settings"), CommandLine.arguments.count > flag + 1 {
+                model.presets.save("Evening", from: Tone(equalizerOn: true, bands: [3, 2, 1]))
+                model.send(.saveProfile("Work"))
+                model.send(.setOutputPriority(["max", "dell"]))
+                settings.show(SettingsPage(rawValue: CommandLine.arguments[flag + 1]) ?? .general)
+            }
             if CommandLine.arguments.contains("--show-menu") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { controller.showMenu() }
             }
@@ -77,7 +93,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             launchGuard.markHealthy()
         }
         let controller = StatusItemController(model: model)
-        controller.loginItem = LoginItem(service: SystemLoginItemService())
         self.engine = engine
         self.model = model
         statusItemController = controller
@@ -89,6 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let onboarding = OnboardingWindowController(model: model)
         self.onboarding = onboarding
         controller.onShowPermissions = { onboarding.show() }
+        let settings = SettingsWindowController(
+            model: model, loginItem: LoginItem(service: SystemLoginItemService()),
+            onShowPermissions: { onboarding.show() }, onSaveProfile: { [weak controller] in controller?.saveProfile() }
+        )
+        self.settings = settings
+        controller.onShowSettings = { settings.show() }
         onboarding.showIfFirstLaunch()
 
         #if DEBUG
@@ -151,6 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             case "u": hud.press(.volumeUp(fine: false))
                             case "d": hud.press(.volumeDown(fine: false))
                             case "m": hud.press(.mute)
+                            case "n": hud.press(.nextTarget)
+                            case "p": hud.press(.previousTarget)
                             default: break
                             }
                         }
@@ -178,17 +201,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hud.follow(model)
         let hud = self.hud
         let tap = MediaKeyTap(
-            shouldIntercept: { [weak model] in model.map {
-                MediaKeyPolicy.shouldIntercept($0.snapshot, target: $0.volumeKeys.target(in: $0.snapshot))
-            } ?? false },
+            action: { [weak model] key, modifiers in
+                guard let shortcuts = model?.shortcuts, !shortcuts.volumeKeyPressed(key, modifiers) else { return nil }
+                return shortcuts.action(for: key, modifiers)
+            },
+            shouldIntercept: { [weak model] action in model.map { Self.takes(action, $0) } ?? false },
             handle: { hud.press($0) }
         )
+        startHotKeys(model: model)
         mediaKeys = tap
         tap.syncWithPermission()
         // The Accessibility permission can be granted or taken away while we run.
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak tap] _ in
             MainActor.assumeIsolated { tap?.syncWithPermission() }
         }
+    }
+
+    /// Shortcuts that the user put on ordinary keys.
+    private func startHotKeys(model: MixerModel) {
+        let hotKeys = HotKeys { [weak model, hud] action in
+            guard let model, Self.takes(action.mediaAction, model) else { return }
+            hud.press(action.mediaAction)
+        }
+        self.hotKeys = hotKeys
+        model.shortcuts.onChange = { hotKeys.set($0) }
+        model.shortcuts.apply()
+    }
+
+    private static func takes(_ action: MediaKeyAction, _ model: MixerModel) -> Bool {
+        MediaKeyPolicy.shouldIntercept(
+            model.snapshot, target: model.volumeKeys.target(in: model.snapshot), action: action
+        )
     }
 
     private func forwardSleepAndWake(model: MixerModel) {

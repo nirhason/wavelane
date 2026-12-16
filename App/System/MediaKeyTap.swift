@@ -6,12 +6,19 @@ import CoreGraphics
 /// volume control, handles them instead of it.
 @MainActor
 final class MediaKeyTap {
-    private let shouldIntercept: () -> Bool
+    /// What the key means with these held down, or nil when it was taken
+    /// for something else altogether (a shortcut being recorded).
+    private let action: (VolumeKey, KeyShortcut.Modifiers) -> MediaKeyAction?
+    private let shouldIntercept: (MediaKeyAction) -> Bool
     private let handle: (MediaKeyAction) -> Void
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
 
-    init(shouldIntercept: @escaping () -> Bool, handle: @escaping (MediaKeyAction) -> Void) {
+    init(
+        action: @escaping (VolumeKey, KeyShortcut.Modifiers) -> MediaKeyAction?,
+        shouldIntercept: @escaping (MediaKeyAction) -> Bool, handle: @escaping (MediaKeyAction) -> Void
+    ) {
+        self.action = action
         self.shouldIntercept = shouldIntercept
         self.handle = handle
     }
@@ -65,7 +72,8 @@ final class MediaKeyTap {
 
     /// True means: swallow the event and handle it ourselves.
     func verdict(for action: MediaKeyAction?, tapActive: Bool? = nil) -> Bool {
-        action != nil && (tapActive ?? isActive) && shouldIntercept()
+        guard let action else { return false }
+        return (tapActive ?? isActive) && shouldIntercept(action)
     }
 
     /// True means the event was handled here and must not reach the system.
@@ -79,8 +87,9 @@ final class MediaKeyTap {
         guard type.rawValue == MediaKeyDecoder.systemDefinedEventType,
               let nsEvent = NSEvent(cgEvent: event),
               nsEvent.subtype.rawValue == MediaKeyDecoder.mediaKeySubtype else { return false }
-        let action = MediaKeyDecoder.decode(data1: nsEvent.data1, flags: event.flags)
-        guard verdict(for: action), let action else { return false }
+        guard let key = MediaKeyDecoder.decode(data1: nsEvent.data1) else { return false }
+        guard let action = action(key, KeyShortcut.Modifiers(event.flags)) else { return true }
+        guard verdict(for: action) else { return false }
         handle(action)
         return true
     }

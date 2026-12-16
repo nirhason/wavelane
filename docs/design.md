@@ -285,6 +285,20 @@ The rules that define it:
   engine's settings file.
 - **The menu-bar icon.** A click opens the panel; a right click, or one with
   Control held down, opens the same menu as the panel's gear (`SettingsMenu`).
+- **The settings window** (asked for by the owner, 2026-12-16). What is set
+  once and left: General (Open at Login, permissions), Outputs (the preferred
+  ones, dragged into order), Volume Keys (what they return to, and every
+  shortcut), Presets (equalizer presets and profiles). The menu keeps only
+  "Settings…", "Profiles" and "Quit".
+- **Shortcuts** (`Shortcuts`). Option with the volume keys moves to the next
+  or previous output or app: the HUD's list opens and the mark moves in it,
+  as Command-Tab does. Shift-Option makes small steps, as in macOS. All are
+  shown in the settings window, where each can be changed, removed or put
+  back, since a shortcut that is written nowhere is one nobody knows of (the
+  owner); the HUD's list names the two for moving as well. Those on volume
+  keys come through the event tap; those on ordinary keys are registered
+  with the system one by one (`HotKeys`), so that Wavelane never sees what
+  is typed.
 - **Rows.** System rows: Output, Input, Sound Effects, each with a device
   menu on the caption line and a mute button left of the slider. App rows:
   icon (28) with a pin on its top left corner, name, mute, slider, equalizer

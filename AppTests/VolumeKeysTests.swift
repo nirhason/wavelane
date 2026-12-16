@@ -124,6 +124,35 @@ import Testing
         #expect(VolumeKeys.reading(of: .output("dac"), in: now) == VolumeKeyReading(name: "DAC", level: 0.3, muted: false))
     }
 
+    @Test func switchingGoesRoundTheListBothWays() {
+        let now = snapshot([app("music"), app("safari"), app("paused", playing: false)])
+        var seen: [VolumeKeyTarget] = [.mainOutput]
+        for _ in 0..<4 { seen.append(VolumeKeys.target(1, after: seen.last!, in: now)) }
+        #expect(seen == [.mainOutput, .output("dac"), .app("music"), .app("safari"), .mainOutput])
+        #expect(VolumeKeys.target(-1, after: .mainOutput, in: now) == .app("safari"))
+        #expect(VolumeKeys.target(-1, after: .output("dac"), in: now) == .mainOutput)
+        // Nothing else to choose: it stays.
+        var alone = snapshot([])
+        alone.outputVolumes = []
+        #expect(VolumeKeys.target(1, after: .mainOutput, in: alone) == .mainOutput)
+    }
+
+    @Test func aChosenAppIsInTheListHoweverLongItIs() {
+        let apps = (1...12).map { app("app\($0)") }
+        let shown = VolumeKeys.apps(in: snapshot(apps), chosen: .app("app12")).map(\.id)
+        #expect(shown.count == VolumeKeys.appLimit)
+        #expect(shown.last == "app12")
+    }
+
+    @Test func switchingSendsNothingToTheEngine() {
+        let now = snapshot([])
+        #expect(MediaKeyPolicy.command(for: .nextTarget, in: now) == nil)
+        var none = now
+        none.output.control = .unavailable
+        #expect(MediaKeyPolicy.shouldIntercept(none, action: .nextTarget))
+        #expect(!MediaKeyPolicy.shouldIntercept(none, action: .volumeUp(fine: false)))
+    }
+
     /// With our own volume not working, the keys still turn an app down.
     @Test func aChosenTargetTakesTheKeysWhateverTheOutputIs() {
         var now = snapshot([app("music")])
@@ -170,9 +199,10 @@ import Testing
         #expect(await wait { hud.state.isChoosing })
         #expect(panel.frame.height > closedHeight)
 
-        // The list's last row: the last app that is playing.
+        // The list's last row, over the line about the shortcuts: the last
+        // app that is playing.
         let wanted = try #require(VolumeKeys.apps(in: model.snapshot, chosen: .mainOutput).last)
-        try click(panel, above: Glass.shadowRoom + VolumeHUDView.size.height + VolumeHUDView.listGap + 20)
+        try click(panel, above: Glass.shadowRoom + VolumeHUDView.size.height + VolumeHUDView.listGap + 48)
         #expect(await wait { model.volumeKeys.chosen == .app(wanted.id) })
         #expect(!hud.state.isChoosing)
         #expect(await wait { panel.frame.height == closedHeight })
@@ -182,5 +212,21 @@ import Testing
         hud.press(.volumeDown(fine: false))
         #expect(await wait { model.snapshot.apps.first { $0.id == wanted.id }?.volume ?? 9 < wanted.volume })
         #expect(model.snapshot.output == output)
+    }
+
+    @Test func aShortcutOpensTheListOnTheNextOneAndAKeyThenClosesIt() async throws {
+        let model = MixerModel(backend: SampleEngine().backend)
+        #expect(await wait { !model.snapshot.apps.isEmpty })
+        let hud = VolumeHUD()
+        hud.follow(model)
+        defer { hud.panel?.orderOut(nil) }
+        hud.press(.nextTarget)
+        #expect(hud.state.isChoosing)
+        #expect(model.volumeKeys.chosen == .output("speakers"))
+        hud.press(.nextTarget)
+        #expect(model.volumeKeys.chosen == .output("max"))
+        hud.press(.volumeDown(fine: false))
+        #expect(!hud.state.isChoosing)
+        #expect(await wait { model.snapshot.outputVolumes.first { $0.deviceUID == "max" }?.level == 0.4375 })
     }
 }

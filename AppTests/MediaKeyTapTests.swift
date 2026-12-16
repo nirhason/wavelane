@@ -4,24 +4,24 @@ import Testing
 
 @MainActor @Suite struct MediaKeyTapTests {
     @Test func tapDisabledMeansKeysPassThrough() {
-        let tap = MediaKeyTap(shouldIntercept: { true }, handle: { _ in })
+        let tap = MediaKeyTap(action: { _, _ in .mute }, shouldIntercept: { _ in true }, handle: { _ in })
         #expect(!tap.isActive)
         #expect(tap.verdict(for: .volumeUp(fine: false)) == false)
     }
 
     @Test func hardwareOutputMeansKeysPassThrough() {
-        let tap = MediaKeyTap(shouldIntercept: { false }, handle: { _ in })
+        let tap = MediaKeyTap(action: { _, _ in .mute }, shouldIntercept: { _ in false }, handle: { _ in })
         #expect(tap.verdict(for: .volumeUp(fine: false), tapActive: true) == false)
     }
 
     @Test func softwareOutputWithAnActiveTapSwallowsVolumeKeys() {
-        let tap = MediaKeyTap(shouldIntercept: { true }, handle: { _ in })
+        let tap = MediaKeyTap(action: { _, _ in .mute }, shouldIntercept: { _ in true }, handle: { _ in })
         #expect(tap.verdict(for: .volumeDown(fine: true), tapActive: true))
         #expect(tap.verdict(for: .mute, tapActive: true))
     }
 
     @Test func nonVolumeEventPassesThrough() {
-        let tap = MediaKeyTap(shouldIntercept: { true }, handle: { _ in })
+        let tap = MediaKeyTap(action: { _, _ in .mute }, shouldIntercept: { _ in true }, handle: { _ in })
         #expect(tap.verdict(for: nil, tapActive: true) == false)
     }
 

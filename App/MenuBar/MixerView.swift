@@ -9,8 +9,7 @@ struct MixerView: View {
     @State var showHidden = false
     var onHeightChange: (CGFloat) -> Void = { _ in }
     var onShowPermissions: () -> Void = {}
-    /// Nil where the app cannot be a login item (sample data, pictures).
-    var loginItem: LoginItem?
+    var onShowSettings: () -> Void = {}
     /// Asks for a name and saves what the apps sound like now under it.
     var onSaveProfile: () -> Void = {}
     /// What "Add Application" lists instead of this Mac's apps; for pictures.
@@ -279,8 +278,7 @@ struct MixerView: View {
                     Divider()
                 }
                 SettingsMenu(
-                    model: model, loginItem: loginItem,
-                    onShowPermissions: onShowPermissions, onSaveProfile: onSaveProfile
+                    model: model, onShowSettings: onShowSettings, onSaveProfile: onSaveProfile
                 )
             } label: {
                 Image(systemName: "gearshape.fill")

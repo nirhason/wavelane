@@ -21,11 +21,10 @@ final class StatusItemController {
     /// Development aid: open with the hidden apps showing.
     var showsHiddenApps = false
 
-    /// The gear menu's "Permissions…" was chosen.
+    /// A notice's "Permissions…" was chosen.
     var onShowPermissions: () -> Void = {}
 
-    /// Set before the panel is first opened; nil leaves the switch out.
-    var loginItem: LoginItem?
+    var onShowSettings: () -> Void = {}
 
     init(model: MixerModel) {
         self.model = model
@@ -60,10 +59,9 @@ final class StatusItemController {
     func showMenu() {
         guard let button = statusItem.button else { return }
         closePanel()
-        loginItem?.refresh()
         let menu = NSHostingMenu(rootView: SettingsMenu(
-            model: model, loginItem: loginItem,
-            onShowPermissions: { [weak self] in self?.onShowPermissions() },
+            model: model,
+            onShowSettings: { [weak self] in self?.onShowSettings() },
             onSaveProfile: { [weak self] in self?.saveProfile() }
         ))
         button.highlight(true)
@@ -90,8 +88,6 @@ final class StatusItemController {
         // The panel must stay on the screen the icon is on, however many apps play.
         let screen = statusItem.button?.window?.screen ?? NSScreen.main
         layout.maxListHeight = PanelMetrics.maxListHeight(visibleScreenHeight: screen?.visibleFrame.height ?? 800)
-        // It may have been changed in System Settings since.
-        loginItem?.refresh()
         layout.isAddingApp = false
         layout.isNamingPreset = false
         let panel = self.panel ?? makePanel()
@@ -126,13 +122,16 @@ final class StatusItemController {
                 self?.closePanel()
                 self?.onShowPermissions()
             },
-            loginItem: loginItem,
+            onShowSettings: { [weak self] in
+                self?.closePanel()
+                self?.onShowSettings()
+            },
             onSaveProfile: { [weak self] in self?.saveProfile() },
             onGlass: true
         ))
     }
 
-    private func saveProfile() {
+    func saveProfile() {
         closePanel()
         guard let name = ProfilePrompt.askForName(existing: model.snapshot.profiles) else { return }
         model.send(.saveProfile(name))

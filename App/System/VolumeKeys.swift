@@ -95,11 +95,31 @@ extension VolumeKeys {
             .filter { canControl($0, in: snapshot) }
     }
 
+    /// Everything to offer, in the order of the list.
+    nonisolated static func choices(in snapshot: EngineSnapshot, chosen: VolumeKeyTarget) -> [VolumeKeyTarget] {
+        outputs(in: snapshot) + apps(in: snapshot, chosen: chosen).map { .app($0.id) }
+    }
+
+    /// The one that many places further on, round and round.
+    nonisolated static func target(
+        _ places: Int, after current: VolumeKeyTarget, in snapshot: EngineSnapshot
+    ) -> VolumeKeyTarget {
+        let choices = choices(in: snapshot, chosen: current)
+        let now = choices.firstIndex(of: current) ?? 0
+        return choices[((now + places) % choices.count + choices.count) % choices.count]
+    }
+
+    /// Enough for what is playing on most days; more would leave the screen.
+    nonisolated static let appLimit = 8
+
     /// The apps to offer: those that are playing, and the one chosen.
     nonisolated static func apps(in snapshot: EngineSnapshot, chosen: VolumeKeyTarget) -> [AppState] {
-        snapshot.apps.filter {
+        let offered = snapshot.apps.filter {
             ($0.isPlaying || chosen == .app($0.id)) && !$0.hidden && canControl(.app($0.id), in: snapshot)
         }
+        let shown = Array(offered.prefix(appLimit))
+        guard let current = offered.first(where: { chosen == .app($0.id) }), !shown.contains(current) else { return shown }
+        return shown.dropLast() + [current]
     }
 
     nonisolated static func reading(of target: VolumeKeyTarget, in snapshot: EngineSnapshot) -> VolumeKeyReading {

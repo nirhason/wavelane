@@ -33,7 +33,9 @@ struct VolumeHUDView: View {
     var body: some View {
         VStack(spacing: Self.listGap) {
             if state.isChoosing {
-                VolumeTargetList(snapshot: snapshot, target: target, onChoose: onChoose)
+                VolumeTargetList(
+                    snapshot: snapshot, target: target, onChoose: onChoose, shortcuts: model.shortcuts
+                )
                     .frame(width: Self.size.width)
                     .glassSheet(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
@@ -112,11 +114,10 @@ private struct VolumeTargetList: View {
     let target: VolumeKeyTarget
     let onChoose: (VolumeKeyTarget) -> Void
 
-    /// Enough for what is playing on most days; more would leave the screen.
-    private static let appLimit = 8
+    let shortcuts: Shortcuts
 
     var body: some View {
-        let apps = VolumeKeys.apps(in: snapshot, chosen: target).prefix(Self.appLimit)
+        let apps = VolumeKeys.apps(in: snapshot, chosen: target)
         VStack(alignment: .leading, spacing: 0) {
             caption("Outputs")
             ForEach(VolumeKeys.outputs(in: snapshot), id: \.self) { output in
@@ -131,8 +132,28 @@ private struct VolumeTargetList: View {
                     }
                 }
             }
+            hint
         }
         .padding(.vertical, 6)
+    }
+
+    /// Nobody finds a shortcut that is written nowhere.
+    @ViewBuilder private var hint: some View {
+        let keys = [shortcuts[.previousTarget], shortcuts[.nextTarget]].compactMap(\.self)
+        if !keys.isEmpty {
+            Divider().padding(.horizontal, 12).padding(.top, 5)
+            HStack(spacing: 5) {
+                ForEach(keys, id: \.self) { ShortcutLabel(shortcut: $0) }
+                Text("to switch")
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 10.5))
+            .foregroundStyle(Clear.quiet)
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            .accessibilityElement(children: .combine)
+        }
     }
 
     private func caption(_ text: String) -> some View {
@@ -238,6 +259,8 @@ final class VolumeHUD {
     static let visibleAfterChoice: Duration = .seconds(5)
     /// With the list open and the pointer elsewhere.
     static let listVisibleFor: Duration = .seconds(6)
+    /// After the last press that moved the choice, the list closes.
+    static let listVisibleAfterKeys: Duration = .milliseconds(1500)
     static let bottomOffset: CGFloat = 120
 
     let state = VolumeHUDState()
@@ -247,6 +270,8 @@ final class VolumeHUD {
     private var outsideClicks: Any?
     private var onItsWay: (app: String, volume: Float)?
     private var unanswered = 0
+    /// The list was opened by a shortcut, and closes by itself.
+    private var openedByKeys = false
 
     func follow(_ model: MixerModel) { self.model = model }
 
@@ -254,13 +279,18 @@ final class VolumeHUD {
         guard let model else { return }
         var now = model.snapshot
         let target = model.volumeKeys.target(in: now)
+        if action == .nextTarget || action == .previousTarget {
+            model.volumeKeys.choose(VolumeKeys.target(action == .nextTarget ? 1 : -1, after: target, in: now))
+            return showListForKeys()
+        }
+        if openedByKeys { setChoosing(false) }
         // A key held down repeats faster than an app's first strip starts:
         // each press goes on from the one before it, heard or not.
         if case let .app(id) = target, let onItsWay, onItsWay.app == id,
            let index = now.apps.firstIndex(where: { $0.id == id }) {
             now.apps[index].volume = onItsWay.volume
         }
-        let command = MediaKeyPolicy.command(for: action, target: target, in: now)
+        guard let command = MediaKeyPolicy.command(for: action, target: target, in: now) else { return }
         if case let .setAppVolume(id, volume) = command { onItsWay = (id, volume) }
         unanswered += 1
         model.send(command) { [weak self] _ in
@@ -271,7 +301,20 @@ final class VolumeHUD {
         }
     }
 
+    private func showListForKeys() {
+        present()
+        if !state.isChoosing { setChoosing(true) }
+        openedByKeys = true
+        if let panel { place(panel) }
+        stay(for: Self.listVisibleAfterKeys)
+    }
+
     private func show() {
+        present()
+        stay(for: state.isChoosing ? Self.listVisibleFor : Self.visibleFor)
+    }
+
+    private func present() {
         guard let model else { return }
         let panel = self.panel ?? makePanel(model)
         let wasVisible = panel.isVisible && panel.alphaValue == 1
@@ -284,7 +327,6 @@ final class VolumeHUD {
             panel.animator().alphaValue = 1
         }
         panel.orderFrontRegardless()
-        stay(for: state.isChoosing ? Self.listVisibleFor : Self.visibleFor)
     }
 
     /// The pill keeps its place on the screen; the window grows upwards to
@@ -307,8 +349,8 @@ final class VolumeHUD {
         guard !state.isPointedAt else { return }
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: time)
-            guard !Task.isCancelled else { return }
-            await self?.hide()
+            guard !Task.isCancelled, let self else { return }
+            if openedByKeys, state.isChoosing { closeList(staying: Self.visibleAfterChoice) } else { await hide() }
         }
     }
 
@@ -329,6 +371,7 @@ final class VolumeHUD {
 
     private func setChoosing(_ choosing: Bool) {
         state.isChoosing = choosing
+        openedByKeys = false
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         // A click in any other app closes the list.
         outsideClicks = choosing ? NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -343,11 +386,11 @@ final class VolumeHUD {
         stay(for: state.isChoosing ? Self.listVisibleFor : Self.visibleFor)
     }
 
-    private func closeList() {
+    private func closeList(staying time: Duration = VolumeHUD.visibleFor) {
         guard let panel, state.isChoosing else { return }
         setChoosing(false)
         place(panel)
-        stay(for: Self.visibleFor)
+        stay(for: time)
     }
 
     private func choose(_ target: VolumeKeyTarget) {
