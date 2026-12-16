@@ -115,6 +115,12 @@ runs both. The rules follow the output's software volume:
 - An app that plays, by its own choice, to an output that is not the one
   in use is not given that output's tone: nothing of ours runs there for
   the other apps either.
+- An app that is left alone is left out of a session that is there only
+  for the tone (an output with a volume of its own): untouched. On an
+  output whose volume is ours it follows that volume, as before, and so
+  hears the tone as well.
+- A tone is sent with the output it was set for, and dropped if another
+  output is in use by the time it arrives.
 - Profiles do not hold it: a profile is what the apps sound like.
 
 An untouched app is never tapped. A meter-only session (`CATapUnmuted`,

@@ -119,6 +119,7 @@ final class DebugRemote {
             "permission: \(snapshot.capturePermission)",
             "output: \(model.device(snapshot.output.deviceUID)?.name ?? "none") level \(snapshot.output.level) muted \(snapshot.output.muted) control \(snapshot.output.control) software volume \(snapshot.softwareVolumeStatus)",
             "panel open: \(controller.panelFrame != nil)",
+            "output meter: \(model.meters.reading(MeterBoard.outputKey))",
             "safe mode: \(snapshot.safeMode)",
             "output tone: \(snapshot.outputToneAvailable ? "available" : "unavailable") \(snapshot.outputTone.isFlat ? "flat" : "\(snapshot.outputTone.applied.bands) balance \(snapshot.outputTone.balance)")\(snapshot.outputTone != Tone() && snapshot.outputTone.isFlat ? " (remembered, off)" : "")",
             "profiles: \(snapshot.profiles), active \(snapshot.activeProfile ?? "none"), preferred outputs \(snapshot.outputPriority)",

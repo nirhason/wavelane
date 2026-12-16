@@ -92,7 +92,9 @@ public enum EngineCommand: Sendable, Equatable {
     case setOutputLevel(Float)
     case setOutputMuted(Bool)
     /// The equaliser and balance of the output in use.
-    case setOutputTone(Tone)
+    /// `of`: the output the tone was set for. A tone that arrives after
+    /// another output came into use is dropped; nil means the output in use.
+    case setOutputTone(Tone, of: DeviceUID? = nil)
     /// +1 / -1 per key press. A step is 1/16 of the slider; a fine step 1/64.
     case stepOutputLevel(Int, fine: Bool)
     case toggleOutputMute
@@ -403,8 +405,8 @@ public actor Engine {
             await setOutput(level: level)
         case let .setOutputMuted(muted):
             await setOutput(muted: muted)
-        case let .setOutputTone(tone):
-            await setOutput(tone: tone)
+        case let .setOutputTone(tone, device):
+            await setOutput(tone: tone, of: device)
         case let .stepOutputLevel(steps, fine):
             await setOutput(level: outputState().level + Float(steps) * (fine ? Self.fineStep : Self.step))
         case .toggleOutputMute:
@@ -529,8 +531,11 @@ public actor Engine {
         }
     }
 
-    private func setOutput(tone raw: Tone) async {
+    private func setOutput(tone raw: Tone, of intended: DeviceUID?) async {
         guard !safeMode, let device = halState.device(halState.defaultOutput), device.supportsOutputTone else { return }
+        // A tone set for one output is never another's: the output in use
+        // may have changed while the command was on its way.
+        guard intended == nil || intended == device.uid else { return }
         let tone = raw.sanitized()
         // A tone that says nothing is not kept.
         let stored = tone == Tone() ? nil : tone
@@ -682,15 +687,37 @@ public actor Engine {
         let running = await reconciler.running.map(\.spec)
         let stripped = Set(running.compactMap { $0.kind == .app ? $0.appID : nil })
         lingering = lingering.filter { instant < $0.value && stripped.contains($0.key) }
-        let keeping = Set(lingering.keys)
+        var keeping = Set(lingering.keys)
         // The same for an output: only one whose session is running now.
         let carried = Set(running.compactMap { $0.kind == .deviceVolume ? $0.deviceUID : nil })
         lingeringOutputs = lingeringOutputs.filter { instant < $0.value && carried.contains($0.key) }
-        let keepingOutputs = Set(lingeringOutputs.keys)
-        let wanted = GraphPlanner.wants(
+        var keepingOutputs = Set(lingeringOutputs.keys)
+        var wanted = GraphPlanner.wants(
             config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID,
             keeping: keeping, keepingOutputs: keepingOutputs
         )
+        // A session is one output at one rate: when either changed, what
+        // keeping asks for would be a new session. Whatever is planned only
+        // because it is kept, and is not running, is let go.
+        if !keeping.isEmpty || !keepingOutputs.isEmpty {
+            let unkept = Set(GraphPlanner.wants(
+                config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID
+            ).map(\.identity))
+            let live = Set(running.map(\.identity))
+            let new = wanted.filter { !unkept.contains($0.identity) && !live.contains($0.identity) }
+            if !new.isEmpty {
+                for spec in new {
+                    if spec.kind == .app, let appID = spec.appID { lingering[appID] = nil }
+                    if spec.kind == .deviceVolume { lingeringOutputs[spec.deviceUID] = nil }
+                }
+                keeping = Set(lingering.keys)
+                keepingOutputs = Set(lingeringOutputs.keys)
+                wanted = GraphPlanner.wants(
+                    config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID,
+                    keeping: keeping, keepingOutputs: keepingOutputs
+                )
+            }
+        }
         needsPermission = !wanted.isEmpty && permission != .granted
         // The answer has to be known before a session that mutes other apps
         // is started; the probe finds it out and comes back here.

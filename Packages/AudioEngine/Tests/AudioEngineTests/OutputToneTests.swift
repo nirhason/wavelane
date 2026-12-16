@@ -12,6 +12,11 @@ import Testing
     static let music = audioProcess(10, musicID, name: "Music", playing: true, devices: ["builtin"])
     static let musicOnDell = audioProcess(10, musicID, name: "Music", playing: true, devices: ["dell"])
 
+    static let builtInAtAnotherRate = DeviceInfo(
+        uid: "builtin", name: "Speakers", transport: .builtIn, outputChannels: 2, inputChannels: 0,
+        sampleRate: 44_100, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true
+    )
+
     // MARK: The plan
 
     private func wants(
@@ -110,6 +115,29 @@ import Testing
         // Only the output in use, and only one that can carry a session.
         #expect(wants(Config(), keepingOutputs: ["dell"]).isEmpty)
         #expect(wants(Config(), defaultOutput: "headset", keepingOutputs: ["headset"]).isEmpty)
+    }
+
+    /// "Leave alone" means untouched. On an output with a volume of its
+    /// own nothing is lost by leaving the app out of the output's session.
+    @Test func anAppLeftAloneIsLeftOutOfATonedOutputWithItsOwnVolume() {
+        var config = Config()
+        config.outputTone = ["builtin": bass]
+        config.apps = [Self.musicID: AppSettings(excluded: true)]
+        let specs = wants(config)
+        #expect(specs.map(\.kind) == [.deviceVolume])
+        #expect(specs.first?.processes == [10])
+    }
+
+    /// Where the output's volume is ours, an app left alone still follows
+    /// it (or it would play at full level), and so hears the tone as well.
+    @Test func anAppLeftAloneStillFollowsAnOutputWhoseVolumeIsOurs() {
+        var config = Config()
+        config.softwareVolume = ["dell": .init(level: 0.5, muted: false)]
+        config.outputTone = ["dell": bass]
+        config.apps = [Self.musicID: AppSettings(excluded: true)]
+        let specs = wants(config, defaultOutput: "dell", processes: [Self.musicOnDell])
+        #expect(specs.map(\.kind) == [.deviceVolume])
+        #expect(specs.first?.processes == [])
     }
 
     // MARK: The reconciler
@@ -237,6 +265,69 @@ import Testing
         hal.send(.topologyChanged)
         #expect(await eventually { await engine.currentSnapshot().output.deviceUID == "builtin" })
         #expect(builder.makeCount == 1)
+    }
+
+    /// A session is one output at one rate. Keeping the old one must not
+    /// build a new one when the rate changes.
+    @Test func anOutputThatChangedItsRateWhileLingeringGetsNoNewSession() async {
+        let (engine, hal) = await makeEngine()
+        await engine.apply(.setOutputTone(bass))
+        await engine.apply(.setOutputTone(Tone()))
+        let slower = Self.builtInAtAnotherRate
+        hal.simulateDevices([slower, FakeHAL.dell])
+        hal.send(.topologyChanged)
+        #expect(await eventually { builder.sessions.first?.stopCount == 1 })
+        #expect(builder.makeCount == 1)
+    }
+
+    /// The same for an app's strip that is being kept a moment.
+    @Test func aStripThatLingersIsNotBuiltAgainAtAnotherRate() async {
+        let (engine, hal) = await makeEngine()
+        await engine.apply(.setAppVolume(Self.musicID, 0.5))
+        await engine.apply(.setAppVolume(Self.musicID, 1))
+        #expect(builder.makeCount == 1)
+        let slower = Self.builtInAtAnotherRate
+        hal.simulateDevices([slower, FakeHAL.dell])
+        hal.send(.topologyChanged)
+        #expect(await eventually { builder.sessions.first?.stopCount == 1 })
+        #expect(builder.makeCount == 1)
+    }
+
+    /// A tone still on its way when another output came into use is not
+    /// that output's tone.
+    @Test func aToneMeantForAnotherOutputIsDropped() async {
+        let (engine, _) = await makeEngine()
+        await engine.apply(.setOutputTone(bass, of: "dell"))
+        #expect(builder.sessions.isEmpty)
+        #expect(savedConfig.outputTone.isEmpty)
+        #expect(await engine.currentSnapshot().outputTone == Tone())
+
+        await engine.apply(.setOutputTone(bass, of: "builtin"))
+        #expect(savedConfig.outputTone == ["builtin": bass])
+    }
+
+    /// A session that is there only for the tone can fail like any other.
+    /// The panel reads this to say so, and "Try Again" starts it.
+    @Test func aToneOnlySessionThatFailsIsReportedAndCanBeRetried() async {
+        let (engine, _) = await makeEngine()
+        builder.failWith(SessionError.unsupportedFormat("test"))
+        await engine.apply(.setOutputTone(bass))
+        clock.advance(by: .seconds(1))
+        await engine.tick()
+        clock.advance(by: .seconds(3))
+        await engine.tick()
+        let failed = await engine.currentSnapshot()
+        guard case .quarantined = failed.softwareVolumeStatus else {
+            Issue.record("expected quarantine")
+            return
+        }
+        #expect(failed.output.control == .hardware)
+        #expect(failed.outputTone == bass)
+
+        builder.failWith(nil)
+        await engine.apply(.retrySoftwareVolume)
+        #expect(await engine.currentSnapshot().softwareVolumeStatus == .running)
+        #expect(builder.sessions.last?.spec.outputTone == bass)
     }
 
     @Test func withSoftwareVolumeTheSessionStaysWhenTheToneGoes() async {

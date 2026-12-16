@@ -53,9 +53,9 @@ of its own.
   `BandScale`, `BalanceScale`, `TonePresets`, the button on the row. Tests:
   `ToneScalesTests` (9).
 - [x] **4. Real audio.** `Scripts/audio-lab.sh eq`; spike 21.
-- [ ] **5. System-wide equaliser** (on the Output row). Not done. It needs
-  a session on outputs that have none today (those with a volume of their
-  own), and a second equaliser stage in every app's strip on that output.
+- [x] **5. System-wide equaliser** (on the Output row). Done on branch
+  `feat/m4-system-eq`; its own plan is
+  `2026-12-16-m4-system-equaliser.md`.
 - [ ] **6. Smart boost, headphone correction import.** Not done.
 
 ## Review focus

@@ -44,6 +44,12 @@ EQ"). No mix bus.
 4. **Tools and real audio.** `debug-remote output-eq`, `output-balance`;
    `audio-lab eq` also measures the two stages together.
 
+All four tasks are done; what was measured is in
+`docs/verification/m4.md`, "Second part".
+
+An independent review followed; its four findings and their fixes are in
+the same section.
+
 ## Review focus
 
 1. An output with a volume of its own gets a session of ours for the first

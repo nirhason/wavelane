@@ -45,7 +45,13 @@ public enum GraphPlanner {
             // Where the app plays by itself, and where the user sent it.
             let source = outputDevice(of: group, in: snapshot)
             if isExcluded(group.bundleID, settings) {
-                if !ExclusionPolicy.excludedAppsFollowDeviceVolume, source?.uid == deviceSession?.device.uid {
+                // An app that is left alone follows the output's volume
+                // where that volume is ours, or it would play at full
+                // level. Where the output has a volume of its own, our
+                // session is there only for the tone, and the app is left
+                // out of it: untouched.
+                if let deviceSession, source?.uid == deviceSession.device.uid,
+                   !ExclusionPolicy.excludedAppsFollowDeviceVolume || !deviceSession.device.supportsSoftwareVolume {
                     leftOutOfDeviceTap += group.pids
                 }
                 continue

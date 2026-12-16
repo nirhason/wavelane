@@ -22,7 +22,6 @@ struct MixerView: View {
     private var snapshot: EngineSnapshot { model.snapshot }
     private var meters: MeterModel { model.meters }
     private var sections: AppSections { AppSections(snapshot.apps) }
-    private var outputIsSoftware: Bool { snapshot.output.control == .software }
     private var openEditor: String? {
         ToneEditorChoice.kept(toneEditor, among: snapshot.apps, outputAvailable: snapshot.outputToneAvailable)
     }
@@ -46,15 +45,19 @@ struct MixerView: View {
                     ) : nil
                 )
                 if outputToneOpen {
+                    // The tone is sent with the output it was set for, so
+                    // that one still on its way when another output comes
+                    // into use is not taken for that output's.
+                    let output = snapshot.output.deviceUID
                     ToneEditor(
-                        name: model.device(snapshot.output.deviceUID)?.name ?? "the output",
+                        name: model.device(output)?.name ?? "the output",
                         engineTone: snapshot.outputTone, key: "tone:output", model: model,
-                        command: { .setOutputTone($0) }
+                        command: { .setOutputTone($0, of: output) }
                     )
                     // A different output has a different tone: start afresh.
-                    .id(snapshot.output.deviceUID)
+                    .id(output)
                 }
-                if outputIsSoftware { outputNotice }
+                outputNotice
                 EndpointRow(
                     title: "Input", isInput: true,
                     devices: model.inputDevices, selected: model.device(snapshot.input.deviceUID),
@@ -115,7 +118,7 @@ struct MixerView: View {
 
     private var appList: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if !outputIsSoftware, !sections.isEmpty, snapshot.capturePermission == .denied {
+            if OutputNotice.choose(for: snapshot) == nil, !sections.isEmpty, snapshot.capturePermission == .denied {
                 NoticeRow(text: "Wavelane needs audio access to change an app's volume", action: "Permissions…", perform: onShowPermissions)
                     .padding(.bottom, 3)
             }
@@ -191,15 +194,20 @@ struct MixerView: View {
         }
     }
 
-    /// Why software volume is not working, with the one thing to do about it.
+    /// Why the output's volume or equaliser is not working, with the one
+    /// thing to do about it.
     @ViewBuilder private var outputNotice: some View {
-        if snapshot.capturePermission == .denied {
-            // The permissions window explains, links to System Settings,
-            // and can check again once the setting was changed.
-            NoticeRow(text: "Wavelane needs audio access to change the volume", action: "Permissions…", perform: onShowPermissions)
-        } else if case .quarantined = snapshot.softwareVolumeStatus {
-            NoticeRow(text: "Software volume stopped responding", action: "Try Again") {
-                model.send(.retrySoftwareVolume)
+        if let notice = OutputNotice.choose(for: snapshot) {
+            switch notice {
+            case .needsAccessForVolume, .needsAccessForTone:
+                // The permissions window explains, links to System Settings,
+                // and can check again once the setting was changed.
+                NoticeRow(text: notice.text, action: "Permissions…", perform: onShowPermissions)
+            case .volumeStopped, .toneStopped:
+                // The same session carries both, so one command retries either.
+                NoticeRow(text: notice.text, action: "Try Again") {
+                    model.send(.retrySoftwareVolume)
+                }
             }
         }
     }
