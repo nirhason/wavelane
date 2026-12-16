@@ -119,6 +119,13 @@ struct ClearSlider: View {
 
     private let thumb: CGFloat = 16
 
+    #if DEBUG
+    /// Development aid (`--show-values`): as if the pointer were on it.
+    private static let alwaysShowsValue = CommandLine.arguments.contains("--show-values")
+    #else
+    private static let alwaysShowsValue = false
+    #endif
+
     var body: some View {
         TrackSlider(
             label: label, valueText: valueText, position: $position, inset: thumb / 2,
@@ -170,12 +177,14 @@ struct ClearSlider: View {
                     .offset(x: x - thumb / 2)
             }
             .overlay(alignment: .topLeading) {
-                if interaction.dragging || interaction.hovering {
+                if interaction.dragging || interaction.hovering || Self.alwaysShowsValue {
                     Text(valueText)
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(.regularMaterial, in: Capsule())
+                        // Plain, never a material: one that comes and goes would
+                        // change all of the glass with it. See `GlassSheet`.
+                        .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
                         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
                         .fixedSize()
                         .alignmentGuide(.leading) { $0.width / 2 - x }

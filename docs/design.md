@@ -235,10 +235,14 @@ lanes ("Lanes", shown alone and resting on one sheet) and a grid of dials.
 The rules that define it:
 
 - **Glass.** One sheet of regular Liquid Glass for the panel, corner radius
-  26, and one for the HUD. Rows, sliders and meters are drawn on the glass,
-  never as glass of their own. The only other glass is a real button that
-  needs attention ("Try Again"). With Reduce Transparency the sheet becomes
-  the window background colour with a hairline border.
+  26, and one for the HUD. It is drawn see-through, less blurred than the
+  system draws regular glass by itself, at the owner's wish (2026-12-16),
+  and looks the same whether or not the pointer is on a control: nothing
+  that comes and goes on the sheet may be a material (`GlassSheet`). Rows,
+  sliders and meters are drawn on the glass, never as glass of their own.
+  The only other glass is a real button that needs attention ("Try Again").
+  With Reduce Transparency the sheet becomes the window background colour
+  with a hairline border.
 - **Size and spacing.** Panel 430 points wide (400 until 2026-12-16; the
   larger icons and the output button needed the room), 16 of padding. A system row is
   a caption line and a slider line, 5 apart; system rows are 12 apart. An app

@@ -28,6 +28,20 @@ private struct GlassSheet<S: InsettableShape>: ViewModifier {
     let shape: S
     @Environment(\.accessibilityReduceTransparency) private var opaque
 
+    /// With any material on it, the system draws the whole sheet less
+    /// blurred: what is behind shows, and the edges bend it. The owner saw
+    /// that by accident, when a slider's value appeared, and wants it always
+    /// (2026-12-16). There is no documented switch for it, so a speck of
+    /// material is kept on the sheet. Should a later macOS stop doing this,
+    /// the sheet is plain regular glass.
+    private var seeThrough: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .background(.regularMaterial)
+            .opacity(0.01)
+            .accessibilityHidden(true)
+    }
+
     func body(content: Content) -> some View {
         if opaque {
             content.background {
@@ -36,7 +50,9 @@ private struct GlassSheet<S: InsettableShape>: ViewModifier {
                     .overlay(shape.strokeBorder(Color.primary.opacity(0.18), lineWidth: 1))
             }
         } else {
-            content.glassEffect(.regular, in: shape)
+            content
+                .background { seeThrough }
+                .glassEffect(.regular, in: shape)
         }
     }
 }
