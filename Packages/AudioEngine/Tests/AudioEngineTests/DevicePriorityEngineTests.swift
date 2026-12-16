@@ -1,0 +1,76 @@
+@testable import AudioEngine
+import Foundation
+import Testing
+
+/// The order of preferred outputs, through the engine.
+@Suite struct DevicePriorityEngineTests {
+    let builder = FakeSessionBuilder()
+    let clock = FakeClock()
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("priority-tests-\(UUID().uuidString)", isDirectory: true)
+
+    private func makeEngine(_ hal: FakeHAL) async -> Engine {
+        let engine = Engine(
+            hal: hal, sessions: builder, store: ConfigStore(directory: directory),
+            now: { [clock] in clock.now }, debounce: .milliseconds(20), watchdogInterval: nil, ownPID: 1
+        )
+        await engine.start()
+        return engine
+    }
+
+    private func devicesChange(_ hal: FakeHAL, to devices: [DeviceInfo]) async {
+        let before = hal.snapshotCount
+        hal.simulateDevices(devices)
+        hal.send(.topologyChanged)
+        #expect(await eventually { hal.snapshotCount > before })
+    }
+
+    @Test func theOrderIsKeptAndShown() async {
+        let engine = await makeEngine(FakeHAL(defaultOutput: "builtin"))
+        await engine.apply(.setOutputPriority(["dell", "builtin", "dell", ""]))
+        #expect(await engine.currentSnapshot().outputPriority == ["dell", "builtin"])
+        #expect(ConfigStore(directory: directory).load().outputPriority == ["dell", "builtin"])
+    }
+
+    @Test func aPreferredOutputThatConnectsBecomesTheOutput() async {
+        let hal = FakeHAL(defaultOutput: "builtin")
+        hal.simulateDevices([FakeHAL.builtIn])
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputPriority(["dell", "builtin"]))
+        await devicesChange(hal, to: [FakeHAL.builtIn, FakeHAL.dell])
+        #expect(await eventually { hal.defaultDeviceCalls.last?.uid == "dell" })
+        #expect(await eventually { await engine.currentSnapshot().output.deviceUID == "dell" })
+    }
+
+    @Test func withNoOrderConnectingSwitchesNothing() async {
+        let hal = FakeHAL(defaultOutput: "builtin")
+        hal.simulateDevices([FakeHAL.builtIn])
+        let engine = await makeEngine(hal)
+        await devicesChange(hal, to: [FakeHAL.builtIn, FakeHAL.dell])
+        #expect(hal.defaultDeviceCalls.isEmpty)
+        #expect(await engine.currentSnapshot().output.deviceUID == "builtin")
+    }
+
+    /// Putting an order in place is not itself a reason to switch.
+    @Test func settingTheOrderSwitchesNothingByItself() async {
+        let hal = FakeHAL(defaultOutput: "builtin")
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputPriority(["dell", "builtin"]))
+        #expect(hal.defaultDeviceCalls.isEmpty)
+    }
+
+    @Test func whenTheOutputInUseGoesAwayTheNextPreferredOneIsChosen() async {
+        let hal = FakeHAL(defaultOutput: "dell")
+        let third = DeviceInfo(
+            uid: "third", name: "Third", transport: .usb, outputChannels: 2, inputChannels: 0,
+            sampleRate: 48_000, hasHardwareOutputVolume: true, hasHardwareInputVolume: false, isAlive: true
+        )
+        hal.simulateDevices([FakeHAL.builtIn, FakeHAL.dell, third])
+        let engine = await makeEngine(hal)
+        await engine.apply(.setOutputPriority(["dell", "third", "builtin"]))
+        // The system falls back to the built-in output on its own.
+        hal.simulateDefaultOutput("builtin")
+        await devicesChange(hal, to: [FakeHAL.builtIn, third])
+        #expect(await eventually { hal.defaultDeviceCalls.last?.uid == "third" })
+    }
+}

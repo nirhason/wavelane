@@ -77,16 +77,20 @@ public struct Config: Codable, Sendable, Equatable {
     public var superVolumeKeysEnabled: Bool
     /// Per-app settings by bundle identifier. Since version 2.
     public var apps: [String: AppSettings]
+    /// The outputs the user prefers, most preferred first; empty leaves
+    /// the choice of output to the system. Since version 3.
+    public var outputPriority: [DeviceUID]
 
     public init() {
         version = Self.current
         softwareVolume = [:]
         superVolumeKeysEnabled = true
         apps = [:]
+        outputPriority = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, softwareVolume, superVolumeKeysEnabled, apps
+        case version, softwareVolume, superVolumeKeysEnabled, apps, outputPriority
     }
 
     private struct AnyKey: CodingKey {
@@ -109,6 +113,7 @@ public struct Config: Codable, Sendable, Equatable {
             }
         }
         apps = decoded
+        outputPriority = (try? container.decodeIfPresent([DeviceUID].self, forKey: .outputPriority)) ?? []
     }
 
     /// Values a hand-edited or damaged file could carry, brought back in range.
@@ -122,10 +127,17 @@ public struct Config: Codable, Sendable, Equatable {
             if settings.outputDeviceUID?.isEmpty == true { settings.outputDeviceUID = nil }
             if !entry.key.isEmpty, !settings.isDefault { result[entry.key] = settings }
         }
+        copy.outputPriority = Self.cleaned(outputPriority)
         copy.softwareVolume = softwareVolume.mapValues { entry in
             SoftwareVolume(level: entry.level.isFinite ? min(1, max(0, entry.level)) : 1, muted: entry.muted)
         }
         return copy
+    }
+
+    /// A list of outputs with the blanks and the repeats taken out.
+    static func cleaned(_ list: [DeviceUID]) -> [DeviceUID] {
+        var seen: Set<DeviceUID> = []
+        return list.filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 }
 

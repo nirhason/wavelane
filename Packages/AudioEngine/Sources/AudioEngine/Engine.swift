@@ -24,6 +24,14 @@ public struct EndpointState: Sendable, Equatable {
     }
 }
 
+extension EngineSnapshot {
+    func with(outputPriority: [DeviceUID]) -> EngineSnapshot {
+        var copy = self
+        copy.outputPriority = outputPriority
+        return copy
+    }
+}
+
 /// Everything the UI shows, at one instant. Immutable; a change is a new one.
 public struct EngineSnapshot: Sendable, Equatable {
     public var devices: [DeviceInfo]
@@ -38,6 +46,8 @@ public struct EngineSnapshot: Sendable, Equatable {
     /// True after two launches in a row that failed: no sound is touched
     /// until the user says so.
     public var safeMode: Bool
+    /// The outputs the user prefers, most preferred first.
+    public var outputPriority: [DeviceUID] = []
 
     public init(
         devices: [DeviceInfo], output: EndpointState, input: EndpointState, systemOutputUID: DeviceUID?,
@@ -84,6 +94,9 @@ public enum EngineCommand: Sendable, Equatable {
     case setPanelOpen(Bool)
     /// Start touching sound again after a start in Safe Mode.
     case leaveSafeMode
+    /// The outputs the user prefers, most preferred first. Empty: the
+    /// system chooses, as it does without this app.
+    case setOutputPriority([DeviceUID])
     case systemWillSleep
     case systemDidWake
 }
@@ -147,6 +160,7 @@ public actor Engine {
     private var plan: [SessionSpec] = []
     private var asleep = false
     private var started = false
+    private var hasHALState = false
     private var safeMode: Bool
     private var pendingEvents: [HALEvent] = []
     private var debounceTask: Task<Void, Never>?
@@ -378,6 +392,9 @@ public actor Engine {
             guard open != panelOpen else { break }
             panelOpen = open
             await replan()
+        case let .setOutputPriority(list):
+            config.outputPriority = Config.cleaned(list)
+            try? store.save(config)
         case .leaveSafeMode:
             guard safeMode else { break }
             Log.engine.notice("leaving Safe Mode")
@@ -510,13 +527,30 @@ public actor Engine {
     // MARK: Plan
 
     private func refreshHAL() {
-        guard let fresh = try? hal.snapshot() else { return }
+        guard var fresh = try? hal.snapshot() else { return }
+        // Outputs came or went since the last look: the user's order of
+        // preferred outputs may call for another one. Not at the first
+        // look: starting the app is no reason to switch.
+        if hasHALState, let preferred = DevicePriorityPolicy.choice(
+            priority: config.outputPriority,
+            outputsBefore: Self.outputs(of: halState), outputsNow: Self.outputs(of: fresh),
+            defaultBefore: halState.defaultOutput, defaultNow: fresh.defaultOutput
+        ) {
+            Log.engine.notice("preferred output: switching to \(Log.tag(preferred), privacy: .public)")
+            try? hal.setDefaultDevice(preferred, role: .output)
+            fresh = (try? hal.snapshot()) ?? fresh
+        }
+        hasHALState = true
         halState = fresh
         groups = ProcessGrouper.groups(fresh.processes, ownPID: ownPID)
         // An app that lets go of audio altogether starts afresh next time.
         let present = Set(groups.map(\.bundleID))
         seenPlaying = seenPlaying.intersection(present).union(groups.filter(\.isPlaying).map(\.bundleID))
         playback.facts = PlaybackFacts(processes: fresh.processes, ownPID: ownPID)
+    }
+
+    private static func outputs(of snapshot: HALSnapshot) -> Set<DeviceUID> {
+        Set(snapshot.devices.filter { $0.isAlive && $0.outputChannels > 0 }.map(\.uid))
     }
 
     private func replan() async {
@@ -594,7 +628,7 @@ public actor Engine {
                 groups: groups, config: config, seenPlaying: seenPlaying, snapshot: halState, statuses: appStatuses
             ),
             safeMode: safeMode
-        )
+        ).with(outputPriority: config.outputPriority)
     }
 
     /// Every operation ends here, so the meters always read the sessions

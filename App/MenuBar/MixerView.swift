@@ -164,6 +164,21 @@ struct MixerView: View {
         }
     }
 
+    /// The outputs to switch to by themselves when they connect.
+    private var preferredOutputs: some View {
+        let menu = OutputPriorityMenu(priority: snapshot.outputPriority, devices: snapshot.devices)
+        return Menu("Preferred Outputs") {
+            Text("Switch to the first one that is connected")
+            Divider()
+            ForEach(menu.items, id: \.uid) { item in
+                Toggle(item.title, isOn: Binding(
+                    get: { item.isOn },
+                    set: { _ in model.send(.setOutputPriority(menu.toggling(item.uid))) }
+                ))
+            }
+        }
+    }
+
     // MARK: Footer
 
     private var footer: some View {
@@ -191,6 +206,7 @@ struct MixerView: View {
                     Toggle("Show Hidden Apps", isOn: $showHidden)
                     Divider()
                 }
+                preferredOutputs
                 Button("Permissions…", action: onShowPermissions)
                 if let loginItem {
                     Toggle("Open at Login", isOn: Binding(

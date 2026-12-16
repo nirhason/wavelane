@@ -107,6 +107,7 @@ final class SampleEngine: @unchecked Sendable {
             case let .setAppOutput(id, uid): change(id) { $0.outputDeviceUID = uid }
             case let .retryApp(id): change(id) { $0.status = .running }
             case .leaveSafeMode: snapshot.safeMode = false
+            case let .setOutputPriority(list): snapshot.outputPriority = list
             case .requestCapturePermission, .retrySoftwareVolume, .setPanelOpen, .systemWillSleep, .systemDidWake:
                 break
             }

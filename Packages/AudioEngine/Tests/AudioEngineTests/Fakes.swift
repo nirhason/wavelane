@@ -225,8 +225,13 @@ final class FakeHAL: HALClient, @unchecked Sendable {
         }
     }
 
+    struct DefaultDeviceCall: Equatable { let uid: DeviceUID; let role: DeviceRole }
+    var defaultDeviceCalls: [DefaultDeviceCall] { lock.withLock { recordedDefaultCalls } }
+    private var recordedDefaultCalls: [DefaultDeviceCall] = []
+
     func setDefaultDevice(_ uid: DeviceUID, role: DeviceRole) throws {
         try lock.withLock {
+            recordedDefaultCalls.append(DefaultDeviceCall(uid: uid, role: role))
             guard devices.contains(where: { $0.uid == uid }) else { throw HALError(operation: "unknown device", status: -1) }
             switch role {
             case .output: defaultOutput = uid
