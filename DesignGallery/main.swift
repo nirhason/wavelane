@@ -5,6 +5,12 @@ import AppKit
 
 let app = NSApplication.shared
 let delegate = GalleryAppDelegate()
-app.delegate = delegate
-app.setActivationPolicy(.regular)
+if let flag = CommandLine.arguments.firstIndex(of: "--render"), flag + 1 < CommandLine.arguments.count {
+    // Pictures only: no window, no Dock icon.
+    app.setActivationPolicy(.prohibited)
+    GalleryRenderer.run(folder: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+} else {
+    app.delegate = delegate
+    app.setActivationPolicy(.regular)
+}
 app.run()
