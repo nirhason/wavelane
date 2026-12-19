@@ -183,10 +183,12 @@ void LoopbackDevice::Reshape()
             RemoveStreamAsync(GetStreamByIndex(direction, 0));
         }
     }
-    AddStreams(channels);
-    ring_.Resize(channels);
-    has_.store(channels, std::memory_order_relaxed);
+    // The layout and the ring first: whoever sees the new streams sees a
+    // device already whole in the new size.
     SetPreferredChannelCountImpl(channels);
+    ring_.Resize(channels);
+    AddStreams(channels);
+    has_.store(channels, std::memory_order_relaxed);
     NotifyPropertyChanged(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput);
     NotifyPropertyChanged(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput);
     NotifyPropertyChanged(kAudioDevicePropertyPreferredChannelLayout, kAudioObjectPropertyScopeInput);
@@ -208,6 +210,20 @@ void LoopbackDevice::Update(const std::string& name, bool open)
     SetCanBeDefaultDevice(open);
 }
 
+void LoopbackDevice::Hide()
+{
+    if (GetIsHidden()) return;
+    SetCanBeDefaultDevice(false);
+    SetIsHidden(true);
+}
+
+void LoopbackDevice::Show()
+{
+    if (!GetIsHidden()) return;
+    SetIsHidden(false);
+    SetCanBeDefaultDevice(open_.load(std::memory_order_relaxed));
+}
+
 OSStatus LoopbackDevice::GetPropertyData(AudioObjectID objectID, pid_t clientPID,
     const AudioObjectPropertyAddress* address, UInt32 qualifierDataSize, const void* qualifierData, UInt32 inDataSize,
     UInt32* outDataSize, void* outData) const
@@ -217,7 +233,7 @@ OSStatus LoopbackDevice::GetPropertyData(AudioObjectID objectID, pid_t clientPID
     if (status == kAudioHardwareNoError && address && outData && objectID == GetID()
         && address->mSelector == kAudioDevicePropertyDeviceCanBeDefaultDevice
         && address->mScope == kAudioObjectPropertyScopeInput) {
-        *static_cast<UInt32*>(outData) = 1;
+        *static_cast<UInt32*>(outData) = GetIsHidden() ? 0 : 1;
     }
     return status;
 }

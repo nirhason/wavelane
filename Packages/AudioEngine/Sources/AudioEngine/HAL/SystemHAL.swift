@@ -401,8 +401,12 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
             }
         }
         // A virtual device of ours changes its number of channels in place,
-        // keeping its object: only its streams say so.
+        // keeping its object: only its streams say so. One turned off is
+        // hidden, not taken away, and one turned on again shown.
         for id in devices where Self.isVirtual(id) {
+            listen(id, AudioObject.address(kAudioDevicePropertyIsHidden), into: &deviceListeners) {
+                [weak self] in self?.continuation?.yield(.topologyChanged)
+            }
             for scope in [kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput] {
                 listen(
                     id, AudioObject.address(kAudioDevicePropertyStreamConfiguration, scope: scope),

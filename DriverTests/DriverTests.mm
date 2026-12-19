@@ -191,6 +191,15 @@ struct FakeHost {
     return ids;
 }
 
+/// The devices the user can see: one that went is hidden, not taken out.
+- (std::vector<AudioObjectID>)shown {
+    std::vector<AudioObjectID> shown;
+    for (AudioObjectID device : [self devices]) {
+        if ([self number:kAudioDevicePropertyIsHidden of:device scope:kAudioObjectPropertyScopeGlobal] == 0) shown.push_back(device);
+    }
+    return shown;
+}
+
 - (std::vector<AudioObjectID>)devices {
     return [self objects:kAudioPlugInPropertyDeviceList of:kAudioObjectPlugInObject scope:kAudioObjectPropertyScopeGlobal];
 }
@@ -229,8 +238,8 @@ static NSDictionary *Device(NSString *id, NSString *name, int channels, BOOL ope
 
 - (AudioObjectID)oneDevice:(NSDictionary *)device {
     [self setList:@[device]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 1); }];
-    return [self devices][0];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
+    return [self shown][0];
 }
 
 #pragma mark Sound
@@ -329,6 +338,18 @@ static NSString *const kUs = @"dev.wavelane.app";
     XCTAssertTrue(_host->Saw(device, kAudioDevicePropertyDeviceCanBeDefaultDevice));
 }
 
+/// The same, for waiting: while the audio service swaps a device's streams,
+/// a stream just listed may already be gone, which is no failure yet.
+- (UInt32)channelsNowOf:(AudioObjectID)device scope:(AudioObjectPropertyScope)scope {
+    auto streams = [self objects:kAudioDevicePropertyStreams of:device scope:scope];
+    if (streams.size() != 1) return 0;
+    AudioObjectPropertyAddress address = {kAudioStreamPropertyVirtualFormat, kAudioObjectPropertyScopeGlobal, 0};
+    AudioStreamBasicDescription format = {};
+    UInt32 size = 0;
+    if ((*_driver)->GetPropertyData(_driver, streams[0], 0, &address, 0, nullptr, sizeof(format), &size, &format) != 0) return 0;
+    return format.mChannelsPerFrame;
+}
+
 - (UInt32)channelsOf:(AudioObjectID)device scope:(AudioObjectPropertyScope)scope {
     AudioObjectPropertyAddress address = {kAudioStreamPropertyVirtualFormat, kAudioObjectPropertyScopeGlobal, 0};
     AudioStreamBasicDescription format = {};
@@ -349,7 +370,7 @@ static NSString *const kUs = @"dev.wavelane.app";
 - (void)testAnotherSizeKeepsTheDevice {
     AudioObjectID device = [self oneDevice:Device(@"a", @"One", 2, NO)];
     [self setList:@[Device(@"a", @"One", 16, NO)]];
-    [self waitUntil:^{ return (BOOL)([self channelsOf:device scope:kAudioObjectPropertyScopeOutput] == 16); }];
+    [self waitUntil:^{ return (BOOL)([self channelsNowOf:device scope:kAudioObjectPropertyScopeOutput] == 16); }];
     XCTAssertEqual([self devices].size(), 1u);
     XCTAssertEqual([self devices][0], device);
     XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeInput], 16u);
@@ -377,7 +398,7 @@ static NSString *const kUs = @"dev.wavelane.app";
     // The audio service stops the IO, then lets the change through.
     XCTAssertEqual((*_driver)->StopIO(_driver, device, 1), 0);
     _host->Release();
-    [self waitUntil:^{ return (BOOL)([self channelsOf:device scope:kAudioObjectPropertyScopeOutput] == 8); }];
+    [self waitUntil:^{ return (BOOL)([self channelsNowOf:device scope:kAudioObjectPropertyScopeOutput] == 8); }];
     XCTAssertEqual([self devices][0], device);
     XCTAssertEqual((*_driver)->StartIO(_driver, device, 1), 0);
     XCTAssertTrue(Silent([self record:device client:1 at:0 frames:512 channels:8]), @"nothing of before");
@@ -399,7 +420,7 @@ static NSString *const kUs = @"dev.wavelane.app";
     [self setList:@[Device(@"a", @"D", 6, NO)]];
     [self waitUntil:^{ return (BOOL)(self->_host->Requested() == 3); }];
     _host->Release();
-    [self waitUntil:^{ return (BOOL)([self channelsOf:device scope:kAudioObjectPropertyScopeOutput] == 6); }];
+    [self waitUntil:^{ return (BOOL)([self channelsNowOf:device scope:kAudioObjectPropertyScopeOutput] == 6); }];
     [NSThread sleepForTimeInterval:0.1];
     XCTAssertEqual(_host->Requested(), 3);
     XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeOutput], 6u);
@@ -423,33 +444,6 @@ static NSString *const kUs = @"dev.wavelane.app";
 
 /// A device that goes while its change waits may still be in the middle of
 /// its IO: the change is not made behind the audio service's back.
-- (void)testADeviceThatGoesWhileAChangeWaitsKeepsItsSizeForTheIOGoingOn {
-    AudioObjectID device = [self oneDevice:Device(@"a", @"D", 2, NO)];
-    [self open:device client:1 bundle:kUs];
-    _host->holdChanges = true;
-    [self setList:@[Device(@"a", @"D", 8, NO)]];
-    [self waitUntil:^{ return (BOOL)(self->_host->Requested() > 0); }];
-    [self setList:@[]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 0); }];
-    [NSThread sleepForTimeInterval:0.1];
-    XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeOutput], 2u);
-    XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeInput], 2u);
-    auto stereo = Noise(512 * 2, 5);
-    [self play:{{1, stereo}} on:device at:0 channels:2];
-    XCTAssertTrue([self record:device client:1 at:0 frames:512 channels:2] == stereo);
-    // What the audio service still lets through later is no longer there.
-    XCTAssertEqual((*_driver)->StopIO(_driver, device, 1), 0);
-    _host->Release();
-    [NSThread sleepForTimeInterval:0.1];
-    XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeOutput], 2u);
-    // Back, it is asked for again and made.
-    [self setList:@[Device(@"a", @"D", 8, NO)]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 1); }];
-    XCTAssertEqual([self devices][0], device);
-    [self waitUntil:^{ return (BOOL)([self channelsOf:device scope:kAudioObjectPropertyScopeOutput] == 8); }];
-    XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeInput], 8u);
-}
-
 - (void)testAChangeTheAudioServiceGivesUpOnIsAskedForAgain {
     AudioObjectID device = [self oneDevice:Device(@"a", @"D", 2, NO)];
     _host->holdChanges = true;
@@ -460,65 +454,88 @@ static NSString *const kUs = @"dev.wavelane.app";
     XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeOutput], 2u);
     // The same list again.
     [self setList:@[Device(@"a", @"D", 8, NO)]];
-    [self waitUntil:^{ return (BOOL)([self channelsOf:device scope:kAudioObjectPropertyScopeOutput] == 8); }];
+    [self waitUntil:^{ return (BOOL)([self channelsNowOf:device scope:kAudioObjectPropertyScopeOutput] == 8); }];
     XCTAssertEqual(_host->Requested(), 2);
     XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeInput], 8u);
 }
 
-- (void)testADeviceInUseIsKeptAfterItGoesAndComesBackTheSame {
+/// A device that goes while a change of its size waits is hidden, not taken
+/// out: the IO going on still sees the old size until the audio service
+/// stops it for the change.
+- (void)testADeviceThatGoesWhileAChangeWaitsIsHiddenAndStillWhole {
     AudioObjectID device = [self oneDevice:Device(@"a", @"D", 2, NO)];
     [self open:device client:1 bundle:kUs];
+    _host->holdChanges = true;
+    [self setList:@[Device(@"a", @"D", 8, NO)]];
+    [self waitUntil:^{ return (BOOL)(self->_host->Requested() > 0); }];
     [self setList:@[]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 0); }];
-    XCTAssertEqual([self number:kAudioDevicePropertyDeviceIsAlive of:device scope:kAudioObjectPropertyScopeGlobal], 0u);
-    XCTAssertTrue(_host->Saw(device, kAudioDevicePropertyDeviceIsAlive));
-    // Still there for whoever is in the middle of using it.
-    XCTAssertTrue([[self string:kStatus of:kAudioObjectPlugInObject] containsString:@"dev.wavelane.virtual.a retired"]);
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 0); }];
+    XCTAssertEqual([self devices].size(), 1u);
+    XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeOutput], 2u);
+    auto stereo = Noise(512 * 2, 5);
+    [self play:{{1, stereo}} on:device at:0 channels:2];
+    XCTAssertTrue([self record:device client:1 at:0 frames:512 channels:2] == stereo);
+    XCTAssertEqual((*_driver)->StopIO(_driver, device, 1), 0);
+    _host->Release();
+    // Back: the same device, in sight, in the size asked for.
+    [self setList:@[Device(@"a", @"D", 8, NO)]];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
+    XCTAssertEqual([self shown][0], device);
+    [self waitUntil:^{ return (BOOL)([self channelsNowOf:device scope:kAudioObjectPropertyScopeOutput] == 8); }];
+    XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeInput], 8u);
+}
+
+/// Off and on again: the audio service once hung when a device was taken out
+/// and one with the same UID put back. Now it is the same device, hidden and
+/// shown, and never a default while hidden.
+- (void)testADeviceThatGoesIsHiddenAndComesBackTheSame {
+    AudioObjectID device = [self oneDevice:Device(@"a", @"D", 2, YES)];
+    [self open:device client:1 bundle:kUs];
+    [self setList:@[]];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 0); }];
+    XCTAssertTrue(_host->Saw(device, kAudioDevicePropertyIsHidden));
+    XCTAssertEqual([self number:kAudioDevicePropertyDeviceIsAlive of:device scope:kAudioObjectPropertyScopeGlobal], 1u);
+    XCTAssertEqual([self number:kAudioDevicePropertyDeviceCanBeDefaultDevice of:device scope:kAudioObjectPropertyScopeOutput], 0u);
+    XCTAssertEqual([self number:kAudioDevicePropertyDeviceCanBeDefaultDevice of:device scope:kAudioObjectPropertyScopeInput], 0u);
+    XCTAssertTrue([[self string:kStatus of:kAudioObjectPlugInObject] containsString:@"dev.wavelane.virtual.a hidden"]);
+    // Whoever is in the middle of using it goes on.
     std::vector<float> buffer(512 * 2);
     [self operation:kAudioServerPlugInIOOperationReadInput device:device client:1 at:0 buffer:buffer channels:2];
-    // Back in a bigger size: the same device, alive, with the new size.
     XCTAssertEqual((*_driver)->StopIO(_driver, device, 1), 0);
-    [self setList:@[Device(@"a", @"D", 4, NO)]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 1); }];
-    XCTAssertEqual([self devices][0], device);
-    XCTAssertEqual([self number:kAudioDevicePropertyDeviceIsAlive of:device scope:kAudioObjectPropertyScopeGlobal], 1u);
-    XCTAssertFalse([[self string:kStatus of:kAudioObjectPlugInObject] containsString:@"retired"]);
-    [self waitUntil:^{ return (BOOL)([self channelsOf:device scope:kAudioObjectPropertyScopeOutput] == 4); }];
+    [self setList:@[Device(@"a", @"D", 4, YES)]];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
+    XCTAssertEqual([self devices].size(), 1u);
+    XCTAssertEqual([self shown][0], device);
+    XCTAssertEqual([self number:kAudioDevicePropertyDeviceCanBeDefaultDevice of:device scope:kAudioObjectPropertyScopeOutput], 1u);
+    XCTAssertEqual([self number:kAudioDevicePropertyDeviceCanBeDefaultDevice of:device scope:kAudioObjectPropertyScopeInput], 1u);
+    XCTAssertFalse([[self string:kStatus of:kAudioObjectPlugInObject] containsString:@"hidden"]);
+    [self waitUntil:^{ return (BOOL)([self channelsNowOf:device scope:kAudioObjectPropertyScopeOutput] == 4); }];
 }
 
-- (void)testADeviceThatWentIsLetGoOfOnceNobodyUsesIt {
-    AudioObjectID device = [self oneDevice:Device(@"a", @"D", 2, NO)];
-    [self open:device client:1 bundle:kUs];
-    [self setList:@[]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 0); }];
-    XCTAssertTrue([[self string:kStatus of:kAudioObjectPlugInObject] containsString:@"retired"]);
-    XCTAssertEqual((*_driver)->StopIO(_driver, device, 1), 0);
-    AudioServerPlugInClientInfo info = {1, 1001, true, (__bridge CFStringRef)kUs};
-    XCTAssertEqual((*_driver)->RemoveDeviceClient(_driver, device, &info), 0);
-    [self waitUntil:^{ return (BOOL)(![[self string:kStatus of:kAudioObjectPlugInObject] containsString:@"retired"]); }];
-    // Asked for again, it is a new one.
-    [self setList:@[Device(@"a", @"D", 2, NO)]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 1); }];
-    XCTAssertNotEqual([self devices][0], device);
-}
-
-- (void)testADeviceThatWentIsLetGoOfAfterAWhileEvenInUse {
-    AudioObjectID device = [self oneDevice:Device(@"a", @"D", 2, NO)];
-    [self open:device client:1 bundle:kUs];
-    [self setList:@[]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 0); }];
-    XCTAssertTrue([[self string:kStatus of:kAudioObjectPlugInObject] containsString:@"retired"]);
-    [self waitUntil:^{ return (BOOL)(![[self string:kStatus of:kAudioObjectPlugInObject] containsString:@"retired"]); } seconds:8];
-}
-
-- (void)testADeviceLeftOutOfTheListGoes {
+- (void)testADeviceLeftOutOfTheListIsHidden {
     [self setList:@[Device(@"a", @"One", 2, NO), Device(@"b", @"Two", 2, NO)]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 2); }];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 2); }];
     [self setList:@[Device(@"b", @"Two", 2, NO)]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 1); }];
-    XCTAssertEqualObjects([self string:kAudioObjectPropertyName of:[self devices][0]], @"Two");
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
+    XCTAssertEqualObjects([self string:kAudioObjectPropertyName of:[self shown][0]], @"Two");
     [self setList:@[]];
-    [self waitUntil:^{ return (BOOL)([self devices].size() == 0); }];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 0); }];
+}
+
+/// A device that went is not remembered: after a restart it is not there.
+- (void)testAHiddenDeviceIsGoneAfterARestart {
+    [self setList:@[Device(@"a", @"One", 2, NO), Device(@"b", @"Two", 2, NO)]];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 2); }];
+    [self setList:@[Device(@"b", @"Two", 2, NO)]];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
+    [self waitUntil:^{
+        std::lock_guard<std::mutex> lock(self->_host->mutex);
+        id value = [[self->_host->storage allValues] firstObject];
+        NSString *text = [value isKindOfClass:NSData.class] ? [[NSString alloc] initWithData:value encoding:NSUTF8StringEncoding] : [value description];
+        return (BOOL)([text containsString:@"Two"] && ![text containsString:@"One"]);
+    }];
+    [self start];
+    XCTAssertEqual([self devices].size(), 1u);
 }
 
 - (void)testDevicesAreBackAfterARestart {
@@ -565,8 +582,8 @@ static NSString *const kUs = @"dev.wavelane.app";
 - (void)testWhatGoesInComesOutBitForBit {
     for (UInt32 channels : {1u, 2u, 64u}) {
         AudioObjectID device = [self oneDevice:Device([NSString stringWithFormat:@"c%u", channels], @"D", channels, NO)];
-        [self waitUntil:^{ return (BOOL)([[self string:kAudioDevicePropertyDeviceUID of:[self devices][0]] hasSuffix:[NSString stringWithFormat:@"c%u", channels]]); }];
-        device = [self devices][0];
+        [self waitUntil:^{ return (BOOL)([[self string:kAudioDevicePropertyDeviceUID of:[self shown][0]] hasSuffix:[NSString stringWithFormat:@"c%u", channels]]); }];
+        device = [self shown][0];
         [self open:device client:1 bundle:kUs];
         [self open:device client:2 bundle:@"com.apple.QuickTimePlayerX"];
         // Long enough to go round the memory twice, in pieces that do not

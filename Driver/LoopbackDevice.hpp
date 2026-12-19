@@ -42,6 +42,13 @@ public:
     /// The parts that change while the device is in use.
     void Update(const std::string& name, bool open);
 
+    /// Out of the user's sight, and no longer a default: what the device is
+    /// once it is no longer wanted, instead of being taken out of the audio
+    /// service. Whoever is in the middle of using it can go on.
+    void Hide();
+    /// Wanted again: in sight, and a default as its door says.
+    void Show();
+
     /// Another number of channels, for the same device. The audio service is
     /// asked first, stops the device's IO, and only then lets it change: so
     /// it happens some time after this returns. Only while the device is in
