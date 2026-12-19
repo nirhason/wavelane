@@ -117,6 +117,16 @@ actor Reconciler {
         return live.contains { $0.key != identity && wanted[$0.key] != nil && $0.value.spec.subject == subject }
     }
 
+    /// Stops every running session that does audio on one of these
+    /// devices, whatever is wanted: the devices are about to change under
+    /// them. They are built again by a later `reconcile`. Returns how many.
+    @discardableResult
+    func stopSessions(touching uids: Set<DeviceUID>) async -> Int {
+        let doomed = order.filter { live[$0]?.spec.touches(uids) == true }
+        for identity in doomed { await stopSession(identity) }
+        return doomed.count
+    }
+
     /// Whether a session runs that the latest `reconcile` did not ask for.
     var hasLeftovers: Bool { order.contains { wanted[$0] == nil } }
 

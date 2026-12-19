@@ -14,6 +14,12 @@ import Testing
         #expect(device.isAlive)
     }
 
+    /// Asked before a virtual device changes; a device that is not there
+    /// keeps nothing from happening.
+    @Test func aDeviceThatIsNotThereIsNotRunning() {
+        #expect(!SystemHAL().isRunningSomewhere("no.such.device"))
+    }
+
     @Test func noDeviceIsListedTwice() throws {
         let devices = try SystemHAL().snapshot().devices
         #expect(Set(devices.map(\.uid)).count == devices.count)

@@ -273,7 +273,7 @@ final class FakeHAL: HALClient, @unchecked Sendable {
         try lock.withLock {
             snapshots += 1
             if looksFail { throw HALError(operation: "fake look", status: -1) }
-            var result = HALSnapshot(devices: devices + published.map(\.asDevice), defaultOutput: defaultOutput, defaultInput: defaultInput, systemOutput: "builtin")
+            var result = HALSnapshot(devices: devices + (shown ?? published).map(\.asDevice), defaultOutput: defaultOutput, defaultInput: defaultInput, systemOutput: "builtin")
             if let device = result.device(defaultOutput), device.hasHardwareOutputVolume {
                 result.hardwareOutputLevel = levels["output:\(device.uid)"] ?? 0.5
                 result.hardwareOutputMuted = mutes["output:\(device.uid)"] ?? false
@@ -363,10 +363,43 @@ final class FakeHAL: HALClient, @unchecked Sendable {
     private var published: [PublishedDevice] = []
 
     func publish(_ devices: [PublishedDevice]) throws {
+        lock.withLock { onPublish }?(devices)
         try lock.withLock {
             publishLog.append(devices)
             guard driver == .ready else { throw HALError(operation: "no driver", status: -1) }
             published = devices
+        }
+    }
+
+    /// Runs each time the driver is told, before it is.
+    func whenPublishing(_ action: (@Sendable ([PublishedDevice]) -> Void)?) { lock.withLock { onPublish = action } }
+    private var onPublish: (@Sendable ([PublishedDevice]) -> Void)?
+
+    /// The driver takes the list at once and changes its devices later: the
+    /// system goes on showing them as they are now (or as `showing` says,
+    /// halfway there) until `catchUp`.
+    func simulateLaggingDriver(showing devices: [PublishedDevice]? = nil) {
+        lock.withLock { shown = devices ?? published }
+    }
+    func catchUp() { lock.withLock { shown = nil } }
+    private var shown: [PublishedDevice]?
+
+    /// Somebody does audio on the device for this many more checks; nil:
+    /// for as long as anyone asks.
+    func simulateRunning(_ uid: DeviceUID, forChecks checks: Int?) {
+        lock.withLock { running[uid] = checks ?? .max }
+    }
+    private var running: [DeviceUID: Int] = [:]
+    /// Every check of whether a device is running, in order.
+    var runningChecks: [DeviceUID] { lock.withLock { runningLog } }
+    private var runningLog: [DeviceUID] = []
+
+    func isRunningSomewhere(_ uid: DeviceUID) -> Bool {
+        lock.withLock {
+            runningLog.append(uid)
+            guard let left = running[uid], left > 0 else { return false }
+            running[uid] = left == .max ? left : left - 1
+            return true
         }
     }
 

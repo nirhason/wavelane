@@ -635,6 +635,7 @@ public enum AudioLab {
             try real.setSampleRate(rate, deviceUID: deviceUID)
         }
         func publish(_ devices: [PublishedDevice]) throws {}
+        func isRunningSomewhere(_ uid: DeviceUID) -> Bool { real.isRunningSomewhere(uid) }
         func events() -> AsyncStream<HALEvent> { real.events() }
     }
 

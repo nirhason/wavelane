@@ -247,6 +247,14 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
         try AudioDriver.publish(devices)
     }
 
+    public func isRunningSomewhere(_ uid: DeviceUID) -> Bool {
+        guard let id = AudioObject.device(forUID: uid) else { return false }
+        let running = try? AudioObject.get(
+            id, AudioObject.address(kAudioDevicePropertyDeviceIsRunningSomewhere), default: UInt32(0)
+        )
+        return (running ?? 0) != 0
+    }
+
     // MARK: Events
 
     /// One stream at a time: a second call replaces the first subscriber.
@@ -392,6 +400,22 @@ public final class SystemHAL: HALClient, @unchecked Sendable {
                 [weak self] in self?.continuation?.yield(.topologyChanged)
             }
         }
+        // A virtual device of ours changes its number of channels in place,
+        // keeping its object: only its streams say so.
+        for id in devices where Self.isVirtual(id) {
+            for scope in [kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput] {
+                listen(
+                    id, AudioObject.address(kAudioDevicePropertyStreamConfiguration, scope: scope),
+                    into: &deviceListeners
+                ) { [weak self] in self?.continuation?.yield(.topologyChanged) }
+            }
+        }
+    }
+
+    /// One of the virtual devices the driver keeps for the user.
+    private static func isVirtual(_ id: AudioObjectID) -> Bool {
+        guard let uid = try? AudioObject.getString(id, AudioObject.address(kAudioDevicePropertyDeviceUID)) else { return false }
+        return uid.hasPrefix(VirtualDevice.uidPrefix)
     }
 
     /// Not one of the private devices our own sessions run on.

@@ -313,6 +313,28 @@ public actor Engine {
     /// a time when they could not: sessions that were given up on deserve
     /// another try.
     private var devicesChanged = false
+    /// Virtual devices the driver was told to take away or to give another
+    /// number of channels: until the system shows them so, they are planned
+    /// for as if they were unplugged.
+    private var heldBack: [DeviceUID: Hold] = [:]
+    struct Hold {
+        /// The channels the device is to have; nil: it is to go.
+        var channels: Int?
+        /// In case the system never shows it so.
+        var until: ContinuousClock.Instant
+        /// The system already showed the device this way when the driver
+        /// was told, so that look proves nothing: the driver may not have
+        /// started yet. Only once it has been seen otherwise (as the driver
+        /// works on it) does a look that shows it so count.
+        var mustSeeItChange: Bool
+    }
+    /// How long a virtual device that changes is waited for.
+    static let driverChangePeriod: Duration = .seconds(5)
+    /// Before the driver changes a device, whoever does audio on it is given
+    /// this long to stop, checked this often.
+    static let idleWait: Duration = .seconds(1)
+    static let idleCheck: Duration = .milliseconds(25)
+
     private var debounceTask: Task<Void, Never>?
     private var tasks: [Task<Void, Never>] = []
 
@@ -416,6 +438,12 @@ public actor Engine {
                     await self.replan()
                     changed = true
                 }
+            }
+            // A virtual device the driver never finished changing.
+            if self.heldBack.contains(where: { self.now() >= $0.value.until }) {
+                self.refreshHAL()
+                await self.replan()
+                changed = true
             }
             if let expected = self.expected, self.now() >= expected.until {
                 self.expected = nil
@@ -1020,17 +1048,99 @@ public actor Engine {
     /// Has the driver keep the devices the user wants, and no others. It is
     /// told once: what it says it was told is compared at every look. The
     /// devices then come and go like any other, with an event.
-    private func tellTheDriver() {
+    ///
+    /// A device that is to go, or to change its number of channels, is
+    /// first let go of by every session of ours, and the driver is told
+    /// only once nobody does audio on it: a device taken away under a
+    /// running session hung the audio system for every app (seen
+    /// 2026-12-19). A device that is only added, renamed, opened or closed
+    /// is told at once.
+    private func tellTheDriver() async {
         guard ownsDriver, !safeMode, !needsLook, halState.driver == .ready else { return }
         let wanted = config.virtualDevices.filter(\.isOn).map(PublishedDevice.init)
         guard wanted != halState.publishedDevices else { return }
+        let doomed = Self.doomed(published: halState.publishedDevices, wanted: wanted)
+        if !doomed.isEmpty {
+            let stopped = await reconciler.stopSessions(touching: doomed)
+            Log.engine.notice("stopped \(stopped) session(s) on \(doomed.count) virtual device(s) about to change")
+            await waitUntilIdle(doomed)
+        }
         do {
             try hal.publish(wanted)
             halState.publishedDevices = wanted
             Log.engine.notice("told the driver of \(wanted.count) virtual device(s)")
         } catch {
             Log.engine.error("could not tell the driver of the virtual devices: \(Log.describe(error))")
+            return
         }
+        // One that was to go and is wanted again is waited for as it now is.
+        let revived = wanted.map(\.uid).filter { heldBack[$0] != nil }
+        for uid in doomed.union(revived) {
+            let channels = wanted.first { $0.uid == uid }?.channels
+            heldBack[uid] = Hold(
+                channels: channels, until: now().advanced(by: Self.driverChangePeriod),
+                mustSeeItChange: Self.shows(halState.device(uid), channels: channels)
+            )
+        }
+    }
+
+    /// Whether the system shows the device as the driver was told: gone
+    /// when `channels` is nil, otherwise there with that many each way.
+    static func shows(_ device: DeviceInfo?, channels: Int?) -> Bool {
+        guard let channels else { return device?.isAlive != true }
+        guard let device, device.isAlive else { return false }
+        return device.outputChannels == channels && device.inputChannels == channels
+    }
+
+    /// The published devices that the new list takes away, or gives another
+    /// number of channels.
+    static func doomed(published: [PublishedDevice], wanted: [PublishedDevice]) -> Set<DeviceUID> {
+        let channels = Dictionary(wanted.map { ($0.uid, $0.channels) }, uniquingKeysWith: { first, _ in first })
+        return Set(published.filter { channels[$0.uid] != $0.channels }.map(\.uid))
+    }
+
+    /// Waits, a second at most, until nobody does audio on these devices.
+    /// Our own sessions are stopped by then; another app's may take a moment
+    /// to notice, and one that never lets go must not keep the change from
+    /// happening.
+    private func waitUntilIdle(_ uids: Set<DeviceUID>) async {
+        let checks = Int(Self.idleWait / Self.idleCheck)
+        for check in 0...checks {
+            let busy = uids.filter { hal.isRunningSomewhere($0) }
+            if busy.isEmpty { return }
+            if check == checks {
+                Log.engine.error("\(busy.count) virtual device(s) still running after \(Self.idleWait); changing them anyway")
+                return
+            }
+            try? await Task.sleep(for: Self.idleCheck)
+        }
+    }
+
+    /// Lets go of the virtual devices that the system now shows as the
+    /// driver was told, and of those waited for long enough.
+    private func releaseHeldDevices() {
+        let instant = now()
+        for (uid, hold) in heldBack {
+            if instant >= hold.until {
+                Log.engine.error("virtual device \(Log.tag(uid)) did not change in time; building on it as it is")
+                heldBack[uid] = nil
+            } else if !Self.shows(halState.device(uid), channels: hold.channels) {
+                heldBack[uid]?.mustSeeItChange = false
+            } else if !hold.mustSeeItChange {
+                Log.engine.notice("virtual device \(Log.tag(uid)) changed as the driver was told")
+                heldBack[uid] = nil
+            }
+        }
+    }
+
+    /// The system as it is planned for: a virtual device the driver is
+    /// still changing is not there. An app sent to it stays where it plays,
+    /// with its own volume and that output's, as when a device is unplugged.
+    private func plannedView() -> HALSnapshot {
+        guard !heldBack.isEmpty else { return halState }
+        var view = halState
+        view.devices.removeAll { heldBack[$0.uid] != nil }
+        return view
     }
 
     // MARK: Plan
@@ -1103,9 +1213,9 @@ public actor Engine {
     /// The sessions of an output the user has chosen and the system has not
     /// moved to yet. Only its own volume and tone: the apps' strips stay
     /// where the apps still play.
-    private func sessionsAhead() -> [SessionSpec] {
-        guard let expected, now() < expected.until, expected.uid != halState.defaultOutput else { return [] }
-        var ahead = halState
+    private func sessionsAhead(in view: HALSnapshot) -> [SessionSpec] {
+        guard let expected, now() < expected.until, expected.uid != view.defaultOutput else { return [] }
+        var ahead = view
         ahead.defaultOutput = expected.uid
         return GraphPlanner.plan(
             config: config, snapshot: ahead, permission: permission, panelOpen: panelOpen, ownPID: ownPID
@@ -1127,7 +1237,9 @@ public actor Engine {
             await reconciler.reconcile([])
             return false
         }
-        tellTheDriver()
+        await tellTheDriver()
+        releaseHeldDevices()
+        let view = plannedView()
         // Keeping a strip never builds one: only an app whose strip is
         // running now, and whose moment has not passed, is kept. Anything
         // else that was waiting (the Mac slept, the app quit, it was left
@@ -1142,7 +1254,7 @@ public actor Engine {
         lingeringOutputs = lingeringOutputs.filter { instant < $0.value && carried.contains($0.key) }
         var keepingOutputs = Set(lingeringOutputs.keys)
         var wanted = GraphPlanner.wants(
-            config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID,
+            config: config, snapshot: view, panelOpen: panelOpen, ownPID: ownPID,
             keeping: keeping, keepingOutputs: keepingOutputs
         )
         // A session is one output at one rate: when either changed, what
@@ -1150,7 +1262,7 @@ public actor Engine {
         // because it is kept, and is not running, is let go.
         if !keeping.isEmpty || !keepingOutputs.isEmpty {
             let unkept = Set(GraphPlanner.wants(
-                config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID
+                config: config, snapshot: view, panelOpen: panelOpen, ownPID: ownPID
             ).map(\.identity))
             let live = Set(running.map(\.identity))
             let new = wanted.filter { !unkept.contains($0.identity) && !live.contains($0.identity) }
@@ -1162,7 +1274,7 @@ public actor Engine {
                 keeping = Set(lingering.keys)
                 keepingOutputs = Set(lingeringOutputs.keys)
                 wanted = GraphPlanner.wants(
-                    config: config, snapshot: halState, panelOpen: panelOpen, ownPID: ownPID,
+                    config: config, snapshot: view, panelOpen: panelOpen, ownPID: ownPID,
                     keeping: keeping, keepingOutputs: keepingOutputs
                 )
             }
@@ -1177,11 +1289,11 @@ public actor Engine {
         if needsPermission, permission == .notRequested, probeIsDue { startProbe(.ask) }
         if microphonePermission == .notRequested, wanted.contains(where: \.needsMicrophone) { askForTheMicrophone() }
         plan = GraphPlanner.plan(
-            config: config, snapshot: halState, permission: permission, microphone: microphonePermission,
+            config: config, snapshot: view, permission: permission, microphone: microphonePermission,
             panelOpen: panelOpen, ownPID: ownPID,
             keeping: keeping, keepingOutputs: keepingOutputs
         )
-        let failures = await reconciler.reconcile(plan + sessionsAhead(), firstTry: firstTry)
+        let failures = await reconciler.reconcile(plan + sessionsAhead(in: view), firstTry: firstTry)
         if failures.contains(where: { $0.error as? SessionError == .permissionDenied }) {
             permission = .denied
             plan = []

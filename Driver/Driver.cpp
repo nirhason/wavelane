@@ -11,12 +11,12 @@
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
-#include <unistd.h>
 #include <vector>
 
 namespace wavelane {
@@ -27,6 +27,17 @@ constexpr AudioObjectPropertySelector kVersionProperty = 'wlvr';
 constexpr AudioObjectPropertySelector kListProperty = 'wlls';
 constexpr AudioObjectPropertySelector kStatusProperty = 'wlst';
 constexpr const char* kStorageKey = "devices";
+
+/// How long a device that went is kept at most, and how often it is looked
+/// at to see whether it can go before that.
+constexpr auto kRetiredAtMost = std::chrono::seconds(5);
+constexpr int64_t kPruneEvery = 250 * NSEC_PER_MSEC;
+
+struct Retired
+{
+    std::shared_ptr<LoopbackDevice> device;
+    std::chrono::steady_clock::time_point until;
+};
 
 class Driver : public aspl::DriverRequestHandler
 {
@@ -82,13 +93,19 @@ private:
         if (!ParseDeviceList(text, list)) {
             return; // not a list: everything stays as it is
         }
+        bool same = false;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (list == wanted_) return;
+            same = list == wanted_;
             wanted_ = std::move(list);
         }
         // Not here: the audio service is waiting for this call to return.
-        dispatch_async(queue_, ^{ Apply(); Remember(); });
+        // The same list again is still made so: a change of size the audio
+        // service gave up on is asked for again.
+        dispatch_async(queue_, ^{
+            Apply();
+            if (!same) Remember();
+        });
     }
 
     /// Only on `queue_`.
@@ -99,31 +116,83 @@ private:
             std::lock_guard<std::mutex> lock(mutex_);
             wanted = wanted_;
         }
-        bool replacing = false;
         for (auto it = devices_.begin(); it != devices_.end();) {
-            const auto spec = std::find_if(wanted.begin(), wanted.end(),
-                [&](const DeviceSpec& candidate) { return candidate.uid == it->first; });
-            const bool resized = spec != wanted.end() && spec->channels != it->second->Ring().Channels();
-            if (spec != wanted.end() && !resized) {
-                it->second->Update(spec->name, spec->open);
+            const bool kept = std::any_of(wanted.begin(), wanted.end(),
+                [&](const DeviceSpec& spec) { return spec.uid == it->first; });
+            if (kept) {
                 ++it;
                 continue;
             }
-            replacing = replacing || resized;
-            plugin_->RemoveDevice(it->second);
+            Retire(it->second);
             it = devices_.erase(it);
         }
-        // A device that comes back in another size has the same UID: give
-        // everybody the time to see that the old one went.
-        if (replacing) {
-            usleep(200000);
-        }
         for (const DeviceSpec& spec : wanted) {
-            if (devices_.count(spec.uid) == 0) {
-                auto device = LoopbackDevice::Make(context_, spec);
-                devices_[spec.uid] = device;
+            auto& device = devices_[spec.uid];
+            if (!device) {
+                device = Revive(spec.uid);
+                if (!device) device = LoopbackDevice::Make(context_, spec);
                 plugin_->AddDevice(device);
             }
+            // Another size is the same device: the audio service stops its
+            // IO for the change, and whoever uses it sees it change.
+            device->Resize(spec.channels);
+            device->Update(spec.name, spec.open);
+        }
+        Prune();
+    }
+
+    /// A device that goes may still be in use: an app may be in the middle
+    /// of its IO, and the audio service may still call it. It is told that
+    /// it is gone, taken out of the list, and kept until nobody uses it. A
+    /// change of size still waiting is not made: its IO may still go on.
+    void Retire(const std::shared_ptr<LoopbackDevice>& device)
+    {
+        device->SetIsAlive(false);
+        plugin_->RemoveDevice(device);
+        std::lock_guard<std::mutex> lock(mutex_);
+        retired_.push_back({device, std::chrono::steady_clock::now() + kRetiredAtMost});
+    }
+
+    /// The same device again, if it went so recently that it is still kept.
+    std::shared_ptr<LoopbackDevice> Revive(const std::string& uid)
+    {
+        std::shared_ptr<LoopbackDevice> device;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = std::find_if(retired_.begin(), retired_.end(),
+                [&](const Retired& retired) { return retired.device->GetDeviceUID() == uid; });
+            if (it == retired_.end()) return nullptr;
+            device = it->device;
+            retired_.erase(it);
+        }
+        device->SetIsAlive(true);
+        return device;
+    }
+
+    /// Lets go of the devices that went and that nobody uses any more, or
+    /// that went long enough ago. Looks again a little later while any is
+    /// left.
+    void Prune()
+    {
+        bool left = false;
+        std::vector<Retired> gone; // let go of outside the lock
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto now = std::chrono::steady_clock::now();
+            const auto keep = std::stable_partition(retired_.begin(), retired_.end(), [&](const Retired& retired) {
+                const bool unused = retired.device->GetClients().empty() && !retired.device->GetIsRunning();
+                return !unused && now < retired.until;
+            });
+            gone.assign(keep, retired_.end());
+            retired_.erase(keep, retired_.end());
+            left = !retired_.empty();
+        }
+        if (left && !pruneScheduled_) {
+            pruneScheduled_ = true;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kPruneEvery), queue_, ^{
+                pruneScheduled_ = false;
+                Prune();
+            });
         }
     }
 
@@ -154,6 +223,11 @@ private:
                      << " heard=" << mine->heard.load() << " silenced=" << mine->silenced.load() << "\n";
             }
         }
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& retired : retired_) {
+            text << retired.device->GetDeviceUID() << " retired running=" << retired.device->GetIsRunning()
+                 << " clients=" << retired.device->GetClients().size() << "\n";
+        }
         return CFStringCreateWithCString(nullptr, text.str().c_str(), kCFStringEncodingUTF8);
     }
 
@@ -162,8 +236,10 @@ private:
     std::shared_ptr<aspl::Driver> driver_;
     dispatch_queue_t queue_ = dispatch_queue_create(WL_DEVICE_UID_PREFIX "queue", DISPATCH_QUEUE_SERIAL);
     std::map<std::string, std::shared_ptr<LoopbackDevice>> devices_; // only on `queue_`
+    bool pruneScheduled_ = false; // only on `queue_`
     std::mutex mutex_;
     std::vector<DeviceSpec> wanted_; // guarded by `mutex_`
+    std::vector<Retired> retired_; // guarded by `mutex_`
 };
 
 } // namespace

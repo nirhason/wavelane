@@ -1,5 +1,7 @@
 #include "LoopbackDevice.hpp"
 
+#include <CoreAudio/AudioHardware.h>
+
 #include <cstring>
 
 namespace wavelane {
@@ -19,6 +21,12 @@ AudioStreamBasicDescription Format(uint32_t channels)
     format.mBytesPerPacket = format.mBytesPerFrame;
     return format;
 }
+
+/// The device whose change the audio service is letting through on this
+/// thread, if any. A change may also be run elsewhere: libASPL runs the ones
+/// still waiting at once when a device leaves the list, while its IO may
+/// still go on.
+thread_local const LoopbackDevice* tChanging = nullptr;
 
 class Control : public aspl::ControlRequestHandler
 {
@@ -85,6 +93,8 @@ aspl::DeviceParameters LoopbackDevice::Parameters(const DeviceSpec& spec)
 LoopbackDevice::LoopbackDevice(std::shared_ptr<const aspl::Context> context, const DeviceSpec& spec)
     : aspl::Device(std::move(context), Parameters(spec))
     , ring_(spec.channels)
+    , wanted_(spec.channels)
+    , has_(spec.channels)
     , open_(spec.open)
     , name_(spec.name)
 {
@@ -94,16 +104,93 @@ std::shared_ptr<LoopbackDevice> LoopbackDevice::Make(
     std::shared_ptr<const aspl::Context> context, const DeviceSpec& spec)
 {
     auto device = std::make_shared<LoopbackDevice>(std::move(context), spec);
-    // No volume or mute of its own: what goes in is what comes out.
-    for (const auto direction : {aspl::Direction::Input, aspl::Direction::Output}) {
-        aspl::StreamParameters stream;
-        stream.Direction = direction;
-        stream.Format = Format(spec.channels);
-        device->AddStreamAsync(stream);
-    }
+    device->AddStreams(spec.channels);
     device->SetControlHandler(std::make_shared<Control>(device->ring_));
     device->SetIOHandler(std::make_shared<Transfer>(device->ring_));
     return device;
+}
+
+// One stream each way. No volume or mute of its own: what goes in is what
+// comes out.
+void LoopbackDevice::AddStreams(uint32_t channels)
+{
+    for (const auto direction : {aspl::Direction::Input, aspl::Direction::Output}) {
+        aspl::StreamParameters stream;
+        stream.Direction = direction;
+        stream.Format = Format(channels);
+        AddStreamAsync(stream);
+    }
+}
+
+void LoopbackDevice::Resize(uint32_t channels)
+{
+    const uint32_t before = wanted_.exchange(channels, std::memory_order_relaxed);
+    if (has_.load(std::memory_order_relaxed) == channels) {
+        return; // a change still waiting will now leave it as it is
+    }
+    if (before == channels && asked_.load(std::memory_order_relaxed) > 0) {
+        return; // already asked for
+    }
+    asked_.fetch_add(1, std::memory_order_relaxed);
+    // Every change makes the device what is wanted when it is made: so the
+    // last one asked for is what stays, and the others change nothing.
+    RequestConfigurationChange([this] {
+        Settle();
+        Reshape();
+    });
+}
+
+void LoopbackDevice::Settle()
+{
+    uint32_t asked = asked_.load(std::memory_order_relaxed);
+    while (asked > 0 && !asked_.compare_exchange_weak(asked, asked - 1, std::memory_order_relaxed)) {
+    }
+}
+
+OSStatus LoopbackDevice::PerformConfigurationChange(AudioObjectID objectID, UInt64 changeAction, void* changeInfo)
+{
+    tChanging = this;
+    const OSStatus status = aspl::Device::PerformConfigurationChange(objectID, changeAction, changeInfo);
+    tChanging = nullptr;
+    return status;
+}
+
+// Not made: the next Resize asks again.
+OSStatus LoopbackDevice::AbortConfigurationChange(AudioObjectID objectID, UInt64 changeAction, void* changeInfo)
+{
+    const OSStatus status = aspl::Device::AbortConfigurationChange(objectID, changeAction, changeInfo);
+    Settle();
+    return status;
+}
+
+void LoopbackDevice::Reshape()
+{
+    // Run anywhere else, the IO may still be going on with the ring and
+    // the formats as they are: nothing changes, and the next Resize asks
+    // again.
+    if (tChanging != this) {
+        return;
+    }
+    const uint32_t channels = wanted_.load(std::memory_order_relaxed);
+    if (has_.load(std::memory_order_relaxed) == channels) {
+        return;
+    }
+    // New streams rather than new formats for the old ones: a stream's
+    // format may only be one it says it can take, and that list would have
+    // to change first.
+    for (const auto direction : {aspl::Direction::Input, aspl::Direction::Output}) {
+        while (GetStreamCount(direction) > 0) {
+            RemoveStreamAsync(GetStreamByIndex(direction, 0));
+        }
+    }
+    AddStreams(channels);
+    ring_.Resize(channels);
+    has_.store(channels, std::memory_order_relaxed);
+    SetPreferredChannelCountImpl(channels);
+    NotifyPropertyChanged(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput);
+    NotifyPropertyChanged(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput);
+    NotifyPropertyChanged(kAudioDevicePropertyPreferredChannelLayout, kAudioObjectPropertyScopeInput);
+    NotifyPropertyChanged(kAudioDevicePropertyPreferredChannelLayout, kAudioObjectPropertyScopeOutput);
 }
 
 void LoopbackDevice::Update(const std::string& name, bool open)

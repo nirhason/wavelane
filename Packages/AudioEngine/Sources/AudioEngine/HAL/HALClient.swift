@@ -27,5 +27,8 @@ public protocol HALClient: Sendable {
     /// Tells the audio driver which virtual devices there are to be: these
     /// and no others. They appear in its own time; an event tells when.
     func publish(_ devices: [PublishedDevice]) throws
+    /// Whether any process, this one included, is doing audio on the device
+    /// right now. False for a device that is not there.
+    func isRunningSomewhere(_ uid: DeviceUID) -> Bool
     func events() -> AsyncStream<HALEvent>
 }

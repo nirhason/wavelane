@@ -86,6 +86,14 @@ public struct SessionSpec: Sendable, Equatable {
     /// For a feed and a monitor, and only for them.
     public var routing: Routing?
 
+    /// Whether the session does audio on any of these devices: the one it
+    /// plays to, the one it repeats, or the one it reads.
+    func touches(_ uids: Set<DeviceUID>) -> Bool {
+        uids.contains(deviceUID)
+            || sourceUID.map(uids.contains) == true
+            || routing?.inputUID.map(uids.contains) == true
+    }
+
     public init(
         kind: Kind, deviceUID: DeviceUID, sampleRate: Double, gain: Float,
         appID: String? = nil, processes: [Int32] = [], tone: Tone = Tone(), outputTone: Tone = Tone(),
