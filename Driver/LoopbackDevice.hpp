@@ -94,6 +94,7 @@ private:
     /// Changes asked for and not yet made or given up.
     std::atomic<uint32_t> asked_{0};
     std::atomic<bool> open_;
+    std::atomic<bool> hidden_{false}; // read on the realtime thread
     mutable std::mutex nameMutex_;
     std::string name_;
 };

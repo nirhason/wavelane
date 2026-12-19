@@ -26,6 +26,10 @@ constexpr AudioObjectPropertySelector kVersionProperty = 'wlvr';
 constexpr AudioObjectPropertySelector kListProperty = 'wlls';
 constexpr AudioObjectPropertySelector kStatusProperty = 'wlst';
 constexpr const char* kStorageKey = "devices";
+/// Devices made since the audio service started, hidden ones included: one
+/// that goes is kept hidden, so another program asking for new ones again
+/// and again cannot make them pile up without end.
+constexpr size_t kMostDevicesMade = 4 * kMaxDevices;
 
 class Driver : public aspl::DriverRequestHandler
 {
@@ -120,6 +124,10 @@ private:
         for (const DeviceSpec& spec : wanted) {
             auto& device = devices_[spec.uid];
             if (!device) {
+                if (devices_.size() > kMostDevicesMade) { // counts this new entry
+                    devices_.erase(spec.uid);
+                    continue;
+                }
                 device = LoopbackDevice::Make(context_, spec);
                 plugin_->AddDevice(device);
             }

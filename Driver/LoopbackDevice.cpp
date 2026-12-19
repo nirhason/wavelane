@@ -213,6 +213,8 @@ void LoopbackDevice::Update(const std::string& name, bool open)
 void LoopbackDevice::Hide()
 {
     if (GetIsHidden()) return;
+    // Off is off: from here, whoever still has it open gets silence.
+    hidden_.store(true, std::memory_order_relaxed);
     SetCanBeDefaultDevice(false);
     SetIsHidden(true);
 }
@@ -221,6 +223,7 @@ void LoopbackDevice::Show()
 {
     if (!GetIsHidden()) return;
     SetIsHidden(false);
+    hidden_.store(false, std::memory_order_relaxed);
     SetCanBeDefaultDevice(open_.load(std::memory_order_relaxed));
 }
 
@@ -257,9 +260,16 @@ OSStatus LoopbackDevice::WillDoIOOperationImpl(
 
 // Realtime. ProcessOutput is each client's own sound, before the audio
 // service mixes them: here a closed device silences everybody but Wavelane.
+// A device turned off (hidden) lets nothing through, either way.
 OSStatus LoopbackDevice::DoIOOperationImpl(AudioObjectID streamID, UInt32 clientID, UInt32 operationID,
     UInt32 frameCount, const AudioServerPlugInIOCycleInfo* cycle, void* main, void* secondary)
 {
+    if (hidden_.load(std::memory_order_relaxed)
+        && (operationID == kAudioServerPlugInIOOperationProcessOutput
+            || operationID == kAudioServerPlugInIOOperationReadInput)) {
+        std::memset(main, 0, sizeof(Float32) * frameCount * ring_.Channels());
+        if (operationID == kAudioServerPlugInIOOperationReadInput) return kAudioHardwareNoError;
+    }
     if (operationID == kAudioServerPlugInIOOperationProcessOutput) {
         const auto client = std::static_pointer_cast<LoopbackClient>(GetClientByID(clientID));
         if (open_.load(std::memory_order_relaxed) || (client && client->isWavelane)) {

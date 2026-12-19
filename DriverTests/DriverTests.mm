@@ -472,9 +472,10 @@ static NSString *const kUs = @"dev.wavelane.app";
     [self waitUntil:^{ return (BOOL)([self shown].size() == 0); }];
     XCTAssertEqual([self devices].size(), 1u);
     XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeOutput], 2u);
+    // Its IO goes on in the old size, silent now that it is off.
     auto stereo = Noise(512 * 2, 5);
     [self play:{{1, stereo}} on:device at:0 channels:2];
-    XCTAssertTrue([self record:device client:1 at:0 frames:512 channels:2] == stereo);
+    XCTAssertTrue(Silent([self record:device client:1 at:0 frames:512 channels:2]));
     XCTAssertEqual((*_driver)->StopIO(_driver, device, 1), 0);
     _host->Release();
     // Back: the same device, in sight, in the size asked for.
@@ -620,6 +621,44 @@ static NSString *const kUs = @"dev.wavelane.app";
     [self waitUntil:^{ return (BOOL)([self number:kAudioDevicePropertyDeviceCanBeDefaultDevice of:device scope:kAudioObjectPropertyScopeOutput] == 1); }];
     [self play:{{2, theirs}} on:device at:512 channels:2];
     XCTAssertTrue([self record:device client:2 at:512 frames:512 channels:2] == theirs);
+}
+
+/// Off is off: whoever still has a hidden device open hears nothing, and
+/// what they play goes nowhere; shown again, it carries sound again.
+- (void)testAHiddenDeviceLetsNothingThrough {
+    AudioObjectID device = [self oneDevice:Device(@"a", @"D", 2, YES)];
+    [self open:device client:1 bundle:kUs];
+    [self open:device client:2 bundle:@"com.apple.Safari"];
+    [self setList:@[]];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 0); }];
+    auto ours = Noise(1024, 3);
+    auto theirs = Noise(1024, 4);
+    [self play:{{1, ours}, {2, theirs}} on:device at:0 channels:2];
+    XCTAssertTrue(Silent([self record:device client:1 at:0 frames:512 channels:2]));
+    XCTAssertTrue(Silent([self record:device client:2 at:0 frames:512 channels:2]));
+    [self setList:@[Device(@"a", @"D", 2, YES)]];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
+    [self play:{{2, theirs}} on:device at:512 channels:2];
+    XCTAssertTrue([self record:device client:2 at:512 frames:512 channels:2] == theirs);
+}
+
+/// Hidden devices are kept, so new ones asked for again and again stop
+/// being made at a limit instead of piling up.
+- (void)testNewDevicesStopAtALimit {
+    for (int round = 0; round < 6; round++) {
+        NSMutableArray *list = [NSMutableArray array];
+        for (int index = 0; index < 16; index++) {
+            [list addObject:Device([NSString stringWithFormat:@"r%d-%d", round, index], @"D", 1, NO)];
+        }
+        [self setList:list];
+        const size_t made = std::min<size_t>(64, 16 * (round + 1));
+        [self waitUntil:^{ return (BOOL)([self devices].size() >= made); }];
+    }
+    [NSThread sleepForTimeInterval:0.2];
+    XCTAssertEqual([self devices].size(), 64u);
+    // One already made can still come back.
+    [self setList:@[Device(@"r0-0", @"D", 1, NO)]];
+    [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
 }
 
 - (void)testSilenceBeforeAfterAndInABreak {
