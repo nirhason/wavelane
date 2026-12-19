@@ -24,6 +24,14 @@ import SwiftUI
 ///     output <app id> [device uid]        send an app to an output, or back
 ///     save-profile <name> / apply-profile <name> / delete-profile <name>
 ///     prefer <uid>|<uid>|…        the order of preferred outputs
+///     also-outputs [uid|uid…]     the outputs that play along; none stops them
+///     app-also <app id> [uid|uid…]        the outputs one app plays along on
+///     output-volume <uid> <0…1>   an output's own level
+///     sample-rate <uid> <rate>
+///     virtual <JSON of a VirtualDevice>   add or change one, as the routing window does
+///     virtual-remove <id>
+///     microphone                  ask for the microphone permission
+///     routing                     open the routing window
 ///     render <folder>             draw the panel as it is now, and write
 ///                                 the rows and meters beside it as text
 ///
@@ -97,6 +105,18 @@ final class DebugRemote {
             var tone = model.snapshot.apps.first { $0.id == id }?.tone ?? Tone()
             tone.balance = Float(value) ?? 0
             model.send(.setAppTone(id, tone))
+        case "also-outputs": model.send(.setAlsoOutputs(id.split(separator: "|").map(String.init)))
+        case "app-also": model.send(.setAppAlsoOutputs(id, value.split(separator: "|").map(String.init)))
+        case "output-volume": if let level = Float(value) { model.send(.setVolume(level, of: id)) }
+        case "sample-rate": if let rate = Double(value) { model.send(.setSampleRate(rate, of: id)) }
+        case "virtual":
+            if let data = String(line.dropFirst("virtual ".count)).data(using: .utf8),
+               let device = try? JSONDecoder().decode(VirtualDevice.self, from: data) {
+                model.send(.setVirtualDevice(device))
+            }
+        case "virtual-remove": model.send(.removeVirtualDevice(id))
+        case "microphone": model.send(.requestMicrophonePermission)
+        case "routing": controller.onShowRouting()
         case "render": render(into: URL(fileURLWithPath: line.dropFirst("render ".count).description))
         default: break
         }
@@ -123,7 +143,16 @@ final class DebugRemote {
             "safe mode: \(snapshot.safeMode)",
             "output tone: \(snapshot.outputToneAvailable ? "available" : "unavailable") \(snapshot.outputTone.isFlat ? "flat" : "\(snapshot.outputTone.applied.bands) balance \(snapshot.outputTone.balance)")\(snapshot.outputTone != Tone() && snapshot.outputTone.isFlat ? " (remembered, off)" : "")",
             "profiles: \(snapshot.profiles), active \(snapshot.activeProfile ?? "none"), preferred outputs \(snapshot.outputPriority)",
+            "also outputs: \(snapshot.alsoOutputs), stopped \(snapshot.alsoOutputsStopped)",
+            "driver: \(snapshot.driver), microphone: \(snapshot.microphonePermission), routing stopped: \(snapshot.routingStopped)",
         ]
+        for device in snapshot.virtualDevices {
+            lines.append(
+                "virtual \(device.name) [\(device.id)] channels \(device.channels) on \(device.isOn) open \(device.isOpen) "
+                    + "sources \(device.sources.map { "\($0.id) volume \($0.volume) muted \($0.muted) links \($0.links.count)" }) "
+                    + "monitors \(device.monitors.map { "\($0.deviceUID) volume \($0.volume) muted \($0.muted)" })"
+            )
+        }
         for app in snapshot.apps {
             let meter = model.meters.reading(app.id)
             lines.append(

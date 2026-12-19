@@ -49,6 +49,10 @@ public enum AudioLab {
                 try await rest(device, &report)
                 return report
             }
+            if scenario.hasPrefix("record:") {
+                try await record(device, seconds: Double(scenario.dropFirst("record:".count)) ?? 10, &report)
+                return report
+            }
             guard let tone = AudioObject.processObject(forPID: tonePID) else { throw SessionError.noProcesses }
             guard let own = AudioObject.processObject(forPID: getpid()) else { throw SessionError.noProcesses }
             let context = Context(device: device, tonePID: tonePID, tone: tone, own: own)
@@ -63,6 +67,13 @@ public enum AudioLab {
             case _ where scenario.hasPrefix("redirect:"):
                 try await redirect(context, to: String(scenario.dropFirst("redirect:".count)), &report)
             case "probe": try await probe(context, &report)
+            case _ where scenario.hasPrefix("mirror:"):
+                try await mirror(context, to: String(scenario.dropFirst("mirror:".count)), &report)
+            case _ where scenario.hasPrefix("also:"):
+                try await alsoOutputs(context, to: String(scenario.dropFirst("also:".count)), &report)
+            case _ where scenario.hasPrefix("rate:"):
+                try await sampleRate(context, to: Double(scenario.dropFirst("rate:".count)) ?? 0, &report)
+            case "correction": try await correction(context, &report)
             case "inputs-look": try inputs(context, &report, .look)
             case "inputs-run": try inputs(context, &report, .run)
             case "inputs-excluded": try inputs(context, &report, .excludedInDescription)
@@ -594,6 +605,353 @@ public enum AudioLab {
         await pause(2)
         report.numbers["everythingButTheTone"] = peak(ours)
         report.numbers["everything"] = peak(all)
+    }
+
+    // MARK: Several outputs, sample rates, correction and recordings (2026-12-19)
+
+    /// The real audio system as the lab's own engine should see it: the
+    /// output in use is the one the tone plays to, and nothing the user
+    /// hears is touched. Volumes, default devices and the driver are left alone.
+    private struct LabHAL: HALClient {
+        let real = SystemHAL()
+        let output: DeviceUID
+
+        func snapshot() throws -> HALSnapshot {
+            var snapshot = try real.snapshot()
+            snapshot.defaultOutput = output
+            return snapshot
+        }
+
+        func levels(in snapshot: HALSnapshot, outputs: Set<DeviceUID>) -> HALSnapshot {
+            var levels = real.levels(in: snapshot, outputs: outputs)
+            levels.defaultOutput = output
+            return levels
+        }
+
+        func setDefaultDevice(_ uid: DeviceUID, role: DeviceRole) throws {}
+        func setHardwareLevel(_ level: Float, deviceUID: DeviceUID, scope: VolumeScope) throws {}
+        func setHardwareMuted(_ muted: Bool, deviceUID: DeviceUID, scope: VolumeScope) throws {}
+        func setSampleRate(_ rate: Double, deviceUID: DeviceUID) throws {
+            try real.setSampleRate(rate, deviceUID: deviceUID)
+        }
+        func publish(_ devices: [PublishedDevice]) throws {}
+        func events() -> AsyncStream<HALEvent> { real.events() }
+    }
+
+    private static func labEngine(on output: DeviceUID, folder: URL) -> Engine {
+        Engine(
+            hal: LabHAL(output: output), sessions: SystemSessionBuilder(), store: ConfigStore(directory: folder),
+            permissionProbe: { await CapturePermissionProbe.run(keepOwnOutputAudible: $0) },
+            ownsDriver: false
+        )
+    }
+
+    private static func toneApp(_ c: Context) throws -> String? {
+        ProcessGrouper.groups(try SystemHAL().snapshot().processes, ownPID: getpid())
+            .first { $0.pids.contains(c.tonePID) }?.bundleID
+    }
+
+    /// Several outputs, session by session: whether a mirror (an unmuted
+    /// tap of a whole output) still hears what that output's own muting tap
+    /// takes, and whether an app with a strip reaches the other output once,
+    /// by its copy. The other output's volume is turned to nothing meanwhile.
+    private static func mirror(_ c: Context, to targetUID: DeviceUID, _ report: inout LabReport) async throws {
+        guard let target = try SystemHAL().snapshot().device(targetUID), target.supportsAppSessions,
+              target.uid != c.device.uid
+        else {
+            report.error = "no usable output \(targetUID)"
+            return
+        }
+        let saved = silenceHardware(target.uid)
+        defer { restoreHardware(target.uid, saved) }
+        let savedSource = silenceHardware(c.device.uid)
+        defer { restoreHardware(c.device.uid, savedSource) }
+        let atSource = try c.probe(excluding: [c.tone], "source")
+        defer { atSource.stop() }
+        let atTarget = try c.probe(excluding: [c.tone], "target", on: target)
+        defer { atTarget.stop() }
+        let reconciler = Reconciler(builder: SystemSessionBuilder(), now: { ContinuousClock.now })
+        let sampler = Sampler(ours: atSource, all: atTarget)
+        sampler.start()
+        func mirror(leavingOut: [Int32] = []) -> SessionSpec {
+            SessionSpec(
+                kind: .mirror, deviceUID: target.uid, sampleRate: target.sampleRate, gain: 1,
+                processes: leavingOut, sourceUID: c.device.uid
+            )
+        }
+        let copy = SessionSpec(
+            kind: .appCopy, deviceUID: target.uid, sampleRate: target.sampleRate, gain: 0.25,
+            appID: "lab.tone", processes: [c.tonePID]
+        )
+        func phase(_ name: String, _ specs: [SessionSpec], seconds: Double) async {
+            sampler.mark(name)
+            let failures = await reconciler.reconcile(specs)
+            if !failures.isEmpty { sampler.note("\(name): \(failures.count) build failure(s)") }
+            await pause(seconds)
+        }
+        await pause(1)
+        await phase("mirror alone", [mirror()], seconds: 2)
+        await phase("output at half", [mirror(), c.spec(.deviceVolume, gain: 0.5)], seconds: 2)
+        await phase("strip with its copy", [
+            copy, c.spec(.app, gain: 0.25), mirror(leavingOut: [c.tonePID]),
+            c.spec(.deviceVolume, gain: 0.5, leavingOut: [c.tonePID]),
+        ], seconds: 2)
+        await phase("strip gone", [mirror(), c.spec(.deviceVolume, gain: 0.5)], seconds: 2)
+        await phase("all stop", [], seconds: 1)
+        sampler.stop()
+        report.series["source"] = sampler.ours
+        report.series["target"] = sampler.all
+        report.notes = sampler.notes
+    }
+
+    /// Several outputs through the real engine, which takes the tone's
+    /// output to be the one in use. The other output's volume is turned to
+    /// nothing meanwhile, so nothing is heard there.
+    private static func alsoOutputs(_ c: Context, to targetUID: DeviceUID, _ report: inout LabReport) async throws {
+        guard let target = try SystemHAL().snapshot().device(targetUID), target.supportsAppSessions,
+              target.uid != c.device.uid
+        else {
+            report.error = "no usable output \(targetUID)"
+            return
+        }
+        let saved = silenceHardware(target.uid)
+        guard !saved.isEmpty else {
+            report.error = "the target's volume cannot be turned down, so this would be heard"
+            return
+        }
+        defer { restoreHardware(target.uid, saved) }
+        let savedSource = silenceHardware(c.device.uid)
+        defer { restoreHardware(c.device.uid, savedSource) }
+        let atSource = try c.probe(excluding: [c.tone], "source")
+        defer { atSource.stop() }
+        let atTarget = try c.probe(excluding: [c.tone], "target", on: target)
+        defer { atTarget.stop() }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wavelane-lab-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = labEngine(on: c.device.uid, folder: folder)
+        await engine.start()
+        guard let id = try toneApp(c) else {
+            report.error = "the tone's process is in no group"
+            return
+        }
+        report.notes.append("app \(id); source \(c.device.name) at \(c.device.sampleRate) Hz, target \(target.name) at \(target.sampleRate) Hz")
+        let sampler = Sampler(ours: atSource, all: atTarget)
+        sampler.start()
+        func step(_ name: String, _ commands: [EngineCommand], seconds: Double = 2.5) async {
+            sampler.mark(name)
+            for command in commands { await engine.apply(command) }
+            await pause(seconds)
+        }
+        await pause(1.5)
+        await step("untouched", [])
+        await step("also on", [.setAlsoOutputs([target.uid])])
+        await step("app at 50", [.setAppVolume(id, 0.5)])
+        await step("app muted", [.setAppMuted(id, true)])
+        await step("app back", [.setAppMuted(id, false), .setAppVolume(id, 1)], seconds: 4.5)
+        await step("also off", [.setAlsoOutputs([])])
+        await step("app also on", [.setAppAlsoOutputs(id, [target.uid])])
+        await step("app also at 50", [.setAppVolume(id, 0.5)])
+        await step("app also off", [.setAppAlsoOutputs(id, []), .setAppVolume(id, 1)], seconds: 4.5)
+        sampler.stop()
+        report.series["source"] = sampler.ours
+        report.series["target"] = sampler.all
+        report.notes += sampler.notes
+        report.numbers["gainAt50"] = Double(BoostMapping.gain(forVolume: 0.5))
+        let snapshot = await engine.currentSnapshot()
+        report.notes.append("stopped outputs: \(snapshot.alsoOutputsStopped.count)")
+        await engine.apply(.systemWillSleep)
+        await pause(0.5)
+    }
+
+    /// Another sample rate for the tone's output while an app on it is
+    /// turned down, and back: the app's session is made again each time.
+    /// The output's own volume is turned to nothing meanwhile.
+    private static func sampleRate(_ c: Context, to rate: Double, _ report: inout LabReport) async throws {
+        let original = c.device.sampleRate
+        guard rate != original, c.device.sampleRates.contains(rate) else {
+            report.error = "\(c.device.name) offers \(c.device.sampleRates), and \(rate) is not another of them"
+            return
+        }
+        let saved = silenceHardware(c.device.uid)
+        defer { restoreHardware(c.device.uid, saved) }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wavelane-lab-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = labEngine(on: c.device.uid, folder: folder)
+        await engine.start()
+        guard let id = try toneApp(c) else {
+            report.error = "the tone's process is in no group"
+            return
+        }
+        func measure(_ name: String) async throws {
+            let now = try SystemHAL().snapshot().device(c.device.uid) ?? c.device
+            let ours = try c.probe(excluding: [c.tone], name + "-ours", on: now)
+            defer { ours.stop() }
+            await pause(1)
+            _ = peak(ours)
+            await pause(1)
+            report.numbers["\(name).rendered"] = peak(ours)
+            report.numbers["\(name).rate"] = now.sampleRate
+            let row = await engine.currentSnapshot().apps.first { $0.id == id }
+            report.notes.append("\(name): status \(row.map { "\($0.status)" } ?? "no row"), volume \(row?.volume ?? -1)")
+        }
+        await pause(1.5)
+        await engine.apply(.setAppVolume(id, 0.5))
+        await pause(1)
+        try await measure("before")
+        await engine.apply(.setSampleRate(rate, of: c.device.uid))
+        await pause(3)
+        try await measure("after")
+        await engine.apply(.setSampleRate(original, of: c.device.uid))
+        await pause(3)
+        try await measure("restored")
+        report.numbers["gainAt50"] = Double(BoostMapping.gain(forVolume: 0.5))
+        await engine.apply(.setAppVolume(id, 1))
+        await engine.apply(.systemWillSleep)
+        await pause(0.5)
+    }
+
+    /// Headphone correction on the output in use: a preamp alone, then a
+    /// filter at the tone's frequency that undoes it, then none.
+    private static func correction(_ c: Context, _ report: inout LabReport) async throws {
+        let saved = silenceHardware(c.device.uid)
+        defer { restoreHardware(c.device.uid, saved) }
+        let ours = try c.probe(excluding: [c.tone], "ours")
+        defer { ours.stop() }
+        let all = try c.probe(excluding: [c.own], "all")
+        defer { all.stop() }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wavelane-lab-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = labEngine(on: c.device.uid, folder: folder)
+        await engine.start()
+        let sampler = Sampler(ours: ours, all: all)
+        sampler.start()
+        func step(_ name: String, _ commands: [EngineCommand], seconds: Double = 2.5) async {
+            sampler.mark(name)
+            for command in commands { await engine.apply(command) }
+            await pause(seconds)
+        }
+        let uid = c.device.uid
+        await pause(1.5)
+        await step("untouched", [])
+        // A correction always has a filter: one far from the tone leaves the preamp.
+        await step("preamp -6 dB", [.setCorrection(HeadphoneCorrection(
+            name: "lab", preamp: -6, filters: [.init(kind: .peak, frequency: 8000, gain: 3, q: 2)]
+        ), of: uid)])
+        await step("and +6 dB at 440 Hz", [.setCorrection(HeadphoneCorrection(
+            name: "lab", preamp: -6, filters: [.init(kind: .peak, frequency: 440, gain: 6, q: 2)]
+        ), of: uid)])
+        await step("off", [.setCorrection(nil, of: uid)], seconds: 4.5)
+        sampler.stop()
+        report.series["ours"] = sampler.ours
+        report.series["all"] = sampler.all
+        report.notes = sampler.notes
+        await engine.apply(.systemWillSleep)
+        await pause(0.5)
+    }
+
+    /// What a recording app gets from a device's input, read on the
+    /// device's own clock. Only numbers are kept: how loud, how often the
+    /// wave crosses zero, and how often it breaks (a jump no tone of that
+    /// level makes) or stops.
+    private final class InputReading: @unchecked Sendable {
+        let rate: Double
+        var callbacks = 0
+        var frames = 0
+        var peak: Float = 0
+        var peakOfSecond: Float = 0
+        var squares = 0.0
+        var crossings = 0
+        var breaks = 0
+        var zeroRun = 0
+        var longestZeroRun = 0
+        var dropouts = 0
+        var previous: Float = 0
+        var beforePrevious: Float = 0
+        var framesThisSecond = 0
+        var peakThisSecond: Float = 0
+        var breaksThisSecond = 0
+        var peaks: [Float] = []
+        var breaksBySecond: [Int] = []
+
+        init(rate: Double, seconds: Double) {
+            self.rate = rate
+            peaks.reserveCapacity(Int(seconds) + 16)
+            breaksBySecond.reserveCapacity(Int(seconds) + 16)
+        }
+
+        func take(_ value: Float, _ other: Float) {
+            frames += 1
+            let size = abs(value)
+            peak = max(peak, size)
+            peakOfSecond = max(peakOfSecond, abs(other))
+            peakThisSecond = max(peakThisSecond, size)
+            squares += Double(value * value)
+            if previous < 0, value >= 0 { crossings += 1 }
+            if frames > Int(rate / 2), abs(value - 2 * previous + beforePrevious) > max(0.1 * peak, 0.0001) {
+                breaks += 1
+                breaksThisSecond += 1
+            }
+            if value == 0 {
+                zeroRun += 1
+            } else {
+                if zeroRun >= Int(rate / 1000) { dropouts += 1 }
+                longestZeroRun = max(longestZeroRun, zeroRun)
+                zeroRun = 0
+            }
+            beforePrevious = previous
+            previous = value
+            framesThisSecond += 1
+            if framesThisSecond >= Int(rate) {
+                if peaks.count < peaks.capacity {
+                    peaks.append(peakThisSecond)
+                    breaksBySecond.append(breaksThisSecond)
+                }
+                framesThisSecond = 0
+                peakThisSecond = 0
+                breaksThisSecond = 0
+            }
+        }
+    }
+
+    private static func record(_ device: DeviceInfo, seconds: Double, _ report: inout LabReport) async throws {
+        report.numbers["microphonePermission"] = Double(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)
+        guard let id = AudioObject.device(forUID: device.uid) else { throw SessionError.deviceNotFound(device.uid) }
+        let reading = InputReading(rate: device.sampleRate, seconds: seconds)
+        var proc: AudioDeviceIOProcID?
+        let made = AudioDeviceCreateIOProcIDWithBlock(&proc, id, nil) { _, input, _, _, _ in
+            let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+            guard let first = buffers.first, let data = first.mData else { return }
+            reading.callbacks += 1
+            let channels = Int(max(1, first.mNumberChannels))
+            let frames = Int(first.mDataByteSize) / (4 * channels)
+            let values = data.assumingMemoryBound(to: Float.self)
+            let second = buffers.count > 1 ? buffers[1].mData?.assumingMemoryBound(to: Float.self) : nil
+            for frame in 0..<frames {
+                reading.take(values[frame * channels], channels > 1 ? values[frame * channels + 1] : second?[frame] ?? 0)
+            }
+        }
+        guard made == noErr, let proc else { throw SessionError.hal(HALError(operation: "make a reading", status: made)) }
+        let started = AudioDeviceStart(id, proc)
+        guard started == noErr else {
+            AudioDeviceDestroyIOProcID(id, proc)
+            throw SessionError.hal(HALError(operation: "start a reading", status: started))
+        }
+        await pause(seconds)
+        AudioDeviceStop(id, proc)
+        AudioDeviceDestroyIOProcID(id, proc)
+        await pause(0.1)
+        let frames = Double(max(1, reading.frames))
+        report.numbers["callbacks"] = Double(reading.callbacks)
+        report.numbers["seconds"] = Double(reading.frames) / reading.rate
+        report.numbers["peak"] = Double(reading.peak)
+        report.numbers["peakOfChannelTwo"] = Double(reading.peakOfSecond)
+        report.numbers["rms"] = (reading.squares / frames).squareRoot()
+        report.numbers["frequency"] = Double(reading.crossings) * reading.rate / frames
+        report.numbers["breaks"] = Double(reading.breaks)
+        report.numbers["dropouts"] = Double(reading.dropouts)
+        report.numbers["longestSilenceMs"] = Double(max(reading.longestZeroRun, reading.zeroRun)) * 1000 / reading.rate
+        report.series["peakBySecond"] = reading.peaks.map(Double.init)
+        report.series["breaksBySecond"] = reading.breaksBySecond.map(Double.init)
     }
 
     // MARK: An output that has inputs of its own (spike 14)
