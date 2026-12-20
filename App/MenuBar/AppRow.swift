@@ -20,9 +20,16 @@ struct AppRow: View {
     private var note: AppRowNote? { AppRowNote(app) }
     private var isDimmed: Bool { app.muted || note != nil || !app.isPresent }
     private var also: AlsoOutputChoices {
-        model.alsoOutputs(app.alsoOutputs, first: app.outputDeviceUID ?? model.snapshot.output.deviceUID)
+        model.alsoOutputs(app.alsoOutputs, first: app.outputDeviceUID ?? app.heardOn ?? model.snapshot.output.deviceUID)
     }
-    private var outputs: AppOutputChoices { AppOutputChoices(app: app, devices: model.outputDevices(keeping: app.outputDeviceUID)) }
+    private var outputs: AppOutputChoices {
+        AppOutputChoices(
+            app: app, devices: model.outputDevices(keeping: app.outputDeviceUID),
+            all: model.snapshot.devices, inUse: model.snapshot.output.deviceUID
+        )
+    }
+    /// The user sent the app somewhere, here in the panel.
+    private var isSent: Bool { (outputs.chosenDevice != nil) || !also.playing.isEmpty }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -42,12 +49,13 @@ struct AppRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(app.name)
                     .font(.system(size: 12.5))
-                // Only an app sent somewhere of its own says where: the rest
-                // play on the output named at the top of the panel.
+                // Only an app that plays somewhere of its own says where: the
+                // rest play on the output named at the top of the panel. In
+                // the accent colour when it was sent there from here.
                 if note == nil, let place = outputs.place(and: also.playing) {
                     Text(place)
                         .font(.system(size: 10))
-                        .foregroundStyle(outputs.isAway ? Clear.faint : Clear.accentText)
+                        .foregroundStyle(outputs.isAway ? Clear.faint : isSent ? Clear.accentText : Clear.quiet)
                 }
             }
             .lineLimit(1)
@@ -161,7 +169,7 @@ struct AppRow: View {
     /// when the user chose one for it.
     private var outputButton: some View {
         let choices = outputs
-        let device = choices.chosenDevice ?? model.device(model.snapshot.output.deviceUID)
+        let device = choices.chosenDevice ?? choices.elsewhere ?? model.device(model.snapshot.output.deviceUID)
         return Menu {
             Section("Play \(app.name) on") {
                 ForEach(choices.items, id: \.uid) { item in
@@ -188,7 +196,7 @@ struct AppRow: View {
                     OutputSymbol(kind: device?.outputKind ?? .speakers, isBluetooth: device?.transport == .bluetooth)
                 }
             }
-            .foregroundStyle((app.outputDeviceUID == nil && also.playing.isEmpty) || choices.isAway ? Clear.quiet : Clear.accent)
+            .foregroundStyle(isSent && !choices.isAway ? Clear.accent : Clear.quiet)
             .frame(width: 24, height: 22)
             .contentShape(.rect)
         }
@@ -198,7 +206,7 @@ struct AppRow: View {
         .fixedSize()
         .help(choices.help)
         .accessibilityLabel("Output for \(app.name)")
-        .accessibilityValue(choices.chosenDevice?.name ?? (choices.isAway ? "Not connected" : "Automatic"))
+        .accessibilityValue(choices.ownPlace ?? "Automatic")
     }
 
     @ViewBuilder private var actions: some View {

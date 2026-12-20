@@ -431,7 +431,10 @@ The rules that define it:
   plays where it would by itself. For an app sent to an output of its own the
   symbol is in the accent colour and the output's name is under the app's
   name; the owner chose that over a name on every row. If that output is not
-  connected, the row says "Not connected". The menus use the same symbols.
+  connected, the row says "Not connected". An app that nobody sent anywhere
+  but that plays on another output by its own setting (VLC can) shows that
+  output's symbol and name as well, in grey: it is where the sound is, not a
+  choice made here. The menus use the same symbols.
 - **States that must be seen at a glance** (asked for by the owner,
   2026-12-16). Muted: the speaker is red on a red tint. Equalizer switched
   on, or balance off the middle: its button is in the accent colour on a tint

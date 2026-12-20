@@ -34,12 +34,14 @@ final class SampleEngine: @unchecked Sendable {
         func app(
             _ id: String, _ name: String, volume: Float = 1, muted: Bool = false, pinned: Bool = false,
             hidden: Bool = false, exclusion: ExclusionReason? = nil, playing: Bool = true, present: Bool = true,
-            status: SessionStatus = .inactive, controllable: Bool = true, output: DeviceUID? = nil
+            status: SessionStatus = .inactive, controllable: Bool = true, output: DeviceUID? = nil,
+            heardOn: DeviceUID? = nil
         ) -> AppState {
             AppState(
                 id: id, name: name, mainPID: 0, volume: volume, muted: muted, pinned: pinned, hidden: hidden,
                 exclusion: exclusion, isPlaying: playing, isPresent: present,
-                status: status, isControllable: controllable, outputDeviceUID: output
+                status: status, isControllable: controllable, outputDeviceUID: output,
+                heardOn: present ? output ?? heardOn ?? "dell" : nil
             )
         }
         snapshot = EngineSnapshot(
@@ -60,6 +62,8 @@ final class SampleEngine: @unchecked Sendable {
                 }(),
                 app("com.apple.MobileSMS", "Messages", volume: 0.7, muted: true, status: .running),
                 app("com.apple.podcasts", "Podcasts", volume: 0.4, status: .quarantined(reason: "sample")),
+                // Set to an output of its own in its own settings, not here.
+                app("org.videolan.vlc", "VLC", volume: 0.9, status: .running, heardOn: "speakers"),
                 app("com.apple.Safari", "Safari", status: .running, output: "speakers"),
                 app("com.apple.TV", "TV", volume: 2.5, status: .running, output: "bt-speaker"),
                 app("com.apple.VoiceMemos", "Voice Memos", controllable: false),

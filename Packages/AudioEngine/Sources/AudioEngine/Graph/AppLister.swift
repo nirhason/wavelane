@@ -28,14 +28,22 @@ public struct AppState: Sendable, Equatable, Identifiable {
     /// The app's equaliser and balance.
     public var tone: Tone
 
+    /// The output the app is heard on right now: the one it was sent to
+    /// when that is plugged in, otherwise the one it plays to by itself,
+    /// which need not be the output in use. Nil for an app that is not
+    /// running or has no output open.
+    public var heardOn: DeviceUID?
+
     /// The outputs the app plays on besides, plugged in or not.
     public var alsoOutputs: [DeviceUID]
 
     public init(
         id: String, name: String, mainPID: Int32, volume: Float, muted: Bool, pinned: Bool, hidden: Bool,
         exclusion: ExclusionReason?, isPlaying: Bool, isPresent: Bool, status: SessionStatus, isControllable: Bool,
-        outputDeviceUID: DeviceUID? = nil, tone: Tone = Tone(), alsoOutputs: [DeviceUID] = []
+        outputDeviceUID: DeviceUID? = nil, tone: Tone = Tone(), alsoOutputs: [DeviceUID] = [],
+        heardOn: DeviceUID? = nil
     ) {
+        self.heardOn = heardOn
         self.alsoOutputs = alsoOutputs
         self.tone = tone
         self.id = id
@@ -78,7 +86,7 @@ public enum AppLister {
                 status: statuses[group.bundleID] ?? .inactive,
                 isControllable: controllable(group, settings, snapshot),
                 outputDeviceUID: settings.outputDeviceUID, tone: settings.tone,
-                alsoOutputs: settings.alsoOutputs
+                alsoOutputs: settings.alsoOutputs, heardOn: heard(group, settings, snapshot)?.uid
             ))
         }
         let present = Set(groups.map(\.bundleID))
@@ -97,9 +105,14 @@ public enum AppLister {
     /// A strip can run where the app is heard: the output it was sent to,
     /// or else the one it plays to.
     private static func controllable(_ group: AppGroup, _ settings: AppSettings, _ snapshot: HALSnapshot) -> Bool {
+        heard(group, settings, snapshot)?.supportsAppSessions ?? false
+    }
+
+    /// Where the app is heard: the output it was sent to, or else the one
+    /// it plays to.
+    private static func heard(_ group: AppGroup, _ settings: AppSettings, _ snapshot: HALSnapshot) -> DeviceInfo? {
         let source = GraphPlanner.outputDevice(of: group, in: snapshot)
-        let heard = GraphPlanner.redirectTarget(settings, from: source, in: snapshot) ?? source
-        return heard?.supportsAppSessions ?? false
+        return GraphPlanner.redirectTarget(settings, from: source, in: snapshot) ?? source
     }
 
     /// Why the app is left alone: the user's own answer when there is one,

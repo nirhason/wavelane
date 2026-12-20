@@ -40,6 +40,24 @@ import Testing
         #expect(savedConfig.apps[Self.musicID]?.outputDeviceUID == "dell")
     }
 
+    /// The panel shows where an app is heard, which is not always the
+    /// output in use: an app may have picked an output by itself.
+    @Test func aRowSaysWhereTheAppIsHeard() async throws {
+        let onDell = audioProcess(10, Self.musicID, name: "Music", playing: true, devices: ["dell"])
+        let (engine, _) = await makeEngine([onDell])
+        // By its own choice, while the output in use is another one.
+        #expect(await engine.currentSnapshot().output.deviceUID == "builtin")
+        #expect(try #require(await engine.currentSnapshot().apps.first).heardOn == "dell")
+        // Sent somewhere: there.
+        await engine.apply(.setAppOutput(Self.musicID, "builtin"))
+        #expect(try #require(await engine.currentSnapshot().apps.first).heardOn == "builtin")
+        // Sent to an output that is not plugged in: still where it plays.
+        await engine.apply(.setAppOutput(Self.musicID, "gone"))
+        let row = try #require(await engine.currentSnapshot().apps.first)
+        #expect(row.outputDeviceUID == "gone")
+        #expect(row.heardOn == "dell")
+    }
+
     @Test func sendingItBackStopsTheStripAndForgetsTheApp() async throws {
         let (engine, _) = await makeEngine([Self.music])
         await engine.apply(.setAppOutput(Self.musicID, "dell"))

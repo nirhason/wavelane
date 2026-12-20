@@ -66,6 +66,34 @@ import Testing
         #expect(choices.chosenDevice == nil)
     }
 
+    /// VLC, say, can be set to an output in its own settings.
+    @Test func anAppThatPlaysElsewhereByItselfSaysWhere() {
+        var vlc = app()
+        vlc.heardOn = "display"
+        let choices = AppOutputChoices(app: vlc, devices: devices, all: devices, inUse: "speakers")
+        #expect(choices.elsewhere?.uid == "display")
+        #expect(choices.ownPlace == "Display")
+        #expect(choices.chosenDevice == nil)
+        #expect(choices.items.first?.isChosen == true)
+        // Also when the user keeps that output out of the menus.
+        #expect(AppOutputChoices(app: vlc, devices: [], all: devices, inUse: "speakers").ownPlace == "Display")
+    }
+
+    @Test func anAppOnTheOutputInUseSaysNothing() {
+        var music = app()
+        music.heardOn = "speakers"
+        #expect(AppOutputChoices(app: music, devices: devices, all: devices, inUse: "speakers").ownPlace == nil)
+    }
+
+    /// The choice is what the row speaks of, also while it is away.
+    @Test func aChosenOutputComesBeforeWhereTheAppPlaysByItself() {
+        var away = app(output: "airpods")
+        away.heardOn = "display"
+        let choices = AppOutputChoices(app: away, devices: devices, all: devices, inUse: "speakers")
+        #expect(choices.ownPlace == "Not connected")
+        #expect(choices.elsewhere == nil)
+    }
+
     @Test func anAppThatFollowsItselfHasNoChosenOutput() {
         let choices = AppOutputChoices(app: app(), devices: devices)
         #expect(choices.ownPlace == nil)
