@@ -41,10 +41,14 @@ import Testing
             )
         }
 
-        /// The driver has had time to answer, and the event came.
+        /// The driver has had time to answer, and the event came. A probe or
+        /// a microphone answer lets go of its wait before its own replan is
+        /// done: the last look waits its turn behind that.
         func settle() async {
             await engine.apply(.lookAtRouting)
             await engine.waitForProbe()
+            await engine.waitForMicrophone()
+            await engine.apply(.lookAtRouting)
         }
 
         var running: [SessionSpec] { builder.sessions.filter { $0.stopCount == 0 }.map(\.spec) }

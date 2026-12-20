@@ -238,8 +238,21 @@ static NSDictionary *Device(NSString *id, NSString *name, int channels, BOOL ope
 
 - (AudioObjectID)oneDevice:(NSDictionary *)device {
     [self setList:@[device]];
-    [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
-    return [self shown][0];
+    return [self theOneShown];
+}
+
+/// The one device shown, once there is exactly one. The list can be empty for
+/// a moment while one device is hidden and the next shown, so it is read once
+/// per try and never indexed blind.
+- (AudioObjectID)theOneShown {
+    __block AudioObjectID found = 0;
+    [self waitUntil:^BOOL {
+        auto shown = [self shown];
+        if (shown.size() != 1) return NO;
+        found = shown[0];
+        return YES;
+    }];
+    return found;
 }
 
 #pragma mark Sound
@@ -481,7 +494,7 @@ static NSString *const kUs = @"dev.wavelane.app";
     // Back: the same device, in sight, in the size asked for.
     [self setList:@[Device(@"a", @"D", 8, NO)]];
     [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
-    XCTAssertEqual([self shown][0], device);
+    XCTAssertEqual([self theOneShown], device);
     [self waitUntil:^{ return (BOOL)([self channelsNowOf:device scope:kAudioObjectPropertyScopeOutput] == 8); }];
     XCTAssertEqual([self channelsOf:device scope:kAudioObjectPropertyScopeInput], 8u);
 }
@@ -506,7 +519,7 @@ static NSString *const kUs = @"dev.wavelane.app";
     [self setList:@[Device(@"a", @"D", 4, YES)]];
     [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
     XCTAssertEqual([self devices].size(), 1u);
-    XCTAssertEqual([self shown][0], device);
+    XCTAssertEqual([self theOneShown], device);
     XCTAssertEqual([self number:kAudioDevicePropertyDeviceCanBeDefaultDevice of:device scope:kAudioObjectPropertyScopeOutput], 1u);
     XCTAssertEqual([self number:kAudioDevicePropertyDeviceCanBeDefaultDevice of:device scope:kAudioObjectPropertyScopeInput], 1u);
     XCTAssertFalse([[self string:kStatus of:kAudioObjectPlugInObject] containsString:@"hidden"]);
@@ -518,7 +531,7 @@ static NSString *const kUs = @"dev.wavelane.app";
     [self waitUntil:^{ return (BOOL)([self shown].size() == 2); }];
     [self setList:@[Device(@"b", @"Two", 2, NO)]];
     [self waitUntil:^{ return (BOOL)([self shown].size() == 1); }];
-    XCTAssertEqualObjects([self string:kAudioObjectPropertyName of:[self shown][0]], @"Two");
+    XCTAssertEqualObjects([self string:kAudioObjectPropertyName of:[self theOneShown]], @"Two");
     [self setList:@[]];
     [self waitUntil:^{ return (BOOL)([self shown].size() == 0); }];
 }
@@ -583,8 +596,12 @@ static NSString *const kUs = @"dev.wavelane.app";
 - (void)testWhatGoesInComesOutBitForBit {
     for (UInt32 channels : {1u, 2u, 64u}) {
         AudioObjectID device = [self oneDevice:Device([NSString stringWithFormat:@"c%u", channels], @"D", channels, NO)];
-        [self waitUntil:^{ return (BOOL)([[self string:kAudioDevicePropertyDeviceUID of:[self shown][0]] hasSuffix:[NSString stringWithFormat:@"c%u", channels]]); }];
-        device = [self shown][0];
+        NSString *uid = [NSString stringWithFormat:@"c%u", channels];
+        [self waitUntil:^BOOL {
+            auto shown = [self shown];
+            return shown.size() == 1 && [[self string:kAudioDevicePropertyDeviceUID of:shown[0]] hasSuffix:uid];
+        }];
+        device = [self theOneShown];
         [self open:device client:1 bundle:kUs];
         [self open:device client:2 bundle:@"com.apple.QuickTimePlayerX"];
         // Long enough to go round the memory twice, in pieces that do not
