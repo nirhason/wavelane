@@ -6,7 +6,7 @@ SC_BUNDLE_ID_PREFIX = dev.wavelane
 
 // The GitHub repository as owner/name. Empty until it exists; while it is,
 // the app has no updates and Scripts/release.sh refuses to make a release.
-SC_GITHUB_REPOSITORY =
+SC_GITHUB_REPOSITORY = nirhason/wavelane
 
 // The version people see, and the build number that says which of two is
 // newer. `Scripts/release.sh --set-version 1.1` changes both.
