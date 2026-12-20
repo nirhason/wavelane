@@ -1,8 +1,5 @@
 # Wavelane
 
-<!-- Written for the first release (1.0), which includes per-app control and
-     routing. Publish it together with that release, not before. -->
-
 An audio mixer and router for macOS, in one app:
 
 - **Mixer**, in the menu bar: volume control for every app and every output,
@@ -11,6 +8,31 @@ An audio mixer and router for macOS, in one app:
   and microphones into other apps, connected with cables in a visual editor.
 
 Free and open source, for Apple Silicon Macs on macOS 26 and later.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-dark.png">
+    <img src="docs/images/panel-light.png" width="420" alt="The mixer panel: output, input and sound-effects devices at the top, and a volume slider, equaliser and output for each app">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/routing-dark.png">
+    <img src="docs/images/routing-light.png" width="820" alt="The routing window: two microphones and FaceTime connected with cables to the four channels of a virtual device called Podcast">
+  </picture>
+</p>
+
+## Install
+
+1. Download `Wavelane-1.0.dmg` from the
+   [latest release](../../releases/latest) and drag Wavelane to Applications.
+2. Open it. It lives in the menu bar; a short setup asks for the permissions
+   it needs, one at a time.
+3. For virtual devices, open Routing and install the audio driver when it
+   offers to. This asks for your password once.
+
+Wavelane checks for updates once a day and asks before installing one.
 
 ## Features
 
@@ -55,8 +77,11 @@ remover and opens them when you ask; the mixer works without it.
 | Microphone (optional) | Needed for virtual devices, which macOS treats as microphones, and for routing real microphones into them. While you do that, macOS shows its orange dot. |
 | Accessibility (optional) | Lets the volume and mute keys control those outputs. The app looks only at the volume keys. |
 
-Audio is processed live on your Mac. It is never recorded or sent anywhere, and
-the app makes no network connections.
+Audio is processed live on your Mac. It is never recorded or sent anywhere.
+The only connection the app makes is to GitHub, once a day, to ask whether
+there is a newer version. It sends the app's name and version, as a browser
+would, and nothing about you or your Mac. You can turn this off in Settings →
+General.
 
 ## Build from source
 
@@ -102,8 +127,8 @@ xcodebuild test -project Wavelane.xcodeproj -scheme App -derivedDataPath build
 - "Let other apps play into it" keeps apps from using a virtual device by
   accident. It is not a security lock.
 - Two virtual devices cannot be chained into each other.
-- Changing a virtual device's number of channels makes it disappear for a moment;
-  an app that is recording from it may have to be told to start again.
+- An app that still has a virtual device open when you turn the device off or
+  delete it hears silence from then on, until it is pointed at another device.
 
 ## Uninstall
 
