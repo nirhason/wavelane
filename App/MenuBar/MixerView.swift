@@ -344,6 +344,10 @@ struct MixerView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(Clear.quiet)
                     .frame(width: 22, height: 22)
+                    // Says where the dot on the menu-bar icon leads.
+                    .overlay(alignment: .topTrailing) {
+                        if model.updates?.waiting != nil { Circle().fill(.tint).frame(width: 6, height: 6) }
+                    }
                     .contentShape(.rect)
             }
             .menuStyle(.button)

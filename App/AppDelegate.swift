@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         // Development aid: the panel over made-up apps. Nothing in this mode
         // touches the audio system, the saved settings or the media keys.
-        if CommandLine.arguments.contains("--sample-data") {
+        if SampleEngine.isAskedFor {
             let sample = SampleEngine(safeMode: CommandLine.arguments.contains("--safe-mode"))
             let model = MixerModel(backend: sample.backend)
             if let flag = CommandLine.arguments.firstIndex(of: "--render-panel"), CommandLine.arguments.count > flag + 1 {
@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 PanelRenderer.run(model: model, folder: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
                 return
             }
+            model.updates = Self.updates(model: model, defaults: nil) ?? SampleUpdates.make()
             let controller = StatusItemController(model: model)
             controller.showsHiddenApps = CommandLine.arguments.contains("--show-hidden")
             self.model = model
@@ -111,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: LaunchGuard.healthyAfter)
             launchGuard.markHealthy()
         }
+        model.updates = Self.updates(model: model, defaults: .standard)
         let controller = StatusItemController(model: model)
         self.engine = engine
         self.model = model
@@ -142,6 +144,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showDevelopmentAids(controller: controller)
         debugRemote = DebugRemote(model: model, controller: controller)
         #endif
+    }
+
+    /// Nil in a build that cannot update itself.
+    private static func updates(model: MixerModel, defaults: UserDefaults?) -> Updates? {
+        let service = SparkleUpdateService { [weak model] version in
+            model.map { InstallNotice(version: version, snapshot: $0.snapshot).ask() } ?? false
+        }
+        return service.map {
+            Updates(service: $0, defaults: defaults, runningBuild: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")
+        }
     }
 
     /// Quitting on purpose is not a failed launch, however soon it comes.

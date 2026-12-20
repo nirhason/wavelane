@@ -57,6 +57,8 @@ final class MixerModel {
     let shortcuts: Shortcuts
     let alertVolume: AlertVolume
     let hiddenDevices: HiddenDevices
+    /// Nil in a build that cannot update itself.
+    var updates: Updates?
 
     /// The snapshot as the engine gave it; see `AppPresentation`.
     @ObservationIgnored private var engineSnapshot: EngineSnapshot?

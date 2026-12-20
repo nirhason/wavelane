@@ -87,6 +87,7 @@ private struct GeneralPage: View {
                 Toggle("Open at Login", isOn: Binding(get: { loginItem.isOn }, set: { loginItem.set($0) }))
             }
         }
+        if let updates = model.updates { UpdatesSection(updates: updates) }
         Section {
             PermissionLine(title: "Audio access", isGranted: model.snapshot.capturePermission == .granted)
             AccessibilityLine(title: "Volume keys")
@@ -135,6 +136,38 @@ private struct AudioDriverSection: View {
             Text("The virtual devices of the Routing window live in an audio driver. The mixer works without it. Drag the app to the Trash and the driver stays, so remove it here first.")
                 .settingsNote()
         }
+    }
+}
+
+private struct UpdatesSection: View {
+    let updates: Updates
+
+    var body: some View {
+        Section {
+            Toggle("Check for updates automatically", isOn: Binding(
+                get: { updates.checksAutomatically }, set: { updates.setChecksAutomatically($0) }
+            ))
+            LabeledContent {
+                Button(updates.waiting.map { "Update to \($0.name)…" } ?? "Check for Updates…") { updates.check() }
+            } label: {
+                Text(updates.waiting.map { "Wavelane \($0.name) is available" } ?? "Last checked")
+                Text(lastCheck)
+            }
+        } header: {
+            Text("Updates")
+        } footer: {
+            Text("Once a day Wavelane asks GitHub if there is a newer version. It always asks before installing one: it has to quit for that, and an output whose volume it controls then plays at full volume.")
+                .settingsNote()
+        }
+    }
+
+    private var lastCheck: String {
+        guard let date = updates.lastCheck else { return "Never" }
+        let time = DateFormatter()
+        time.dateStyle = .medium
+        time.timeStyle = .short
+        time.doesRelativeDateFormatting = true
+        return (updates.waiting == nil ? "" : "Last checked: ") + time.string(from: date)
     }
 }
 

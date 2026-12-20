@@ -12,6 +12,17 @@ final class SampleEngine: @unchecked Sendable {
     private var listeners: [AsyncStream<EngineSnapshot>.Continuation] = []
     private let started = Date()
 
+    /// `SAMPLE_DATA_ONLY`: a build that can do nothing else, whatever it is
+    /// launched with. An app that has updated itself is opened again without
+    /// its launch flags, and a trial must not end in a second real mixer.
+    static var isAskedFor: Bool {
+        #if SAMPLE_DATA_ONLY
+        true
+        #else
+        CommandLine.arguments.contains("--sample-data")
+        #endif
+    }
+
     init(safeMode: Bool = false, driver: DriverState = .ready) {
         let devices = [
             DeviceInfo(uid: "speakers", name: "Mac mini Speakers", transport: .builtIn, outputChannels: 2, inputChannels: 0,

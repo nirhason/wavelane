@@ -16,6 +16,7 @@ final class StatusItemController {
     private struct IconLook: Equatable {
         var level: Float
         var muted: Bool
+        var updateWaits: Bool
     }
 
     /// Development aid: open with the hidden apps showing.
@@ -38,10 +39,11 @@ final class StatusItemController {
             button.target = self
             button.action = #selector(statusItemClicked)
             button.sendAction(on: [.leftMouseDown, .rightMouseDown])
-            button.setAccessibilityLabel("Wavelane audio mixer")
         }
         updateIcon(model.snapshot)
         model.onSnapshot = { [weak self] in self?.updateIcon($0) }
+        model.updates?.onCheck = { [weak self] in self?.closePanel() }
+        model.updates?.onChange = { [weak self] in self.map { $0.updateIcon($0.model.snapshot) } }
     }
 
     var isPanelVisible: Bool { panel?.isVisible ?? false }
@@ -82,10 +84,11 @@ final class StatusItemController {
     private func updateIcon(_ snapshot: EngineSnapshot) {
         // Sixteen steps, like the volume keys: no redraw for a hair's change.
         let level = (snapshot.output.level * 16).rounded() / 16
-        let look = IconLook(level: level, muted: snapshot.output.muted)
+        let look = IconLook(level: level, muted: snapshot.output.muted, updateWaits: model.updates?.waiting != nil)
         guard look != iconLook else { return }
         iconLook = look
-        statusItem.button?.image = MenuBarSymbol.image(level: level, muted: look.muted)
+        statusItem.button?.image = MenuBarSymbol.image(level: level, muted: look.muted, dot: look.updateWaits)
+        statusItem.button?.setAccessibilityLabel("Wavelane audio mixer" + (look.updateWaits ? ", update available" : ""))
     }
 
     // MARK: Panel
