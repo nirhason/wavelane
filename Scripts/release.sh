@@ -113,7 +113,9 @@ check_app() {
     [ "$(plist "$APP" CFBundleShortVersionString) $(plist "$APP" CFBundleVersion)" = "$VERSION $BUILD" ] || die "wrong version"
     [ "$(plist "$APP" SUPublicEDKey)" = "$PUBLIC_KEY" ] || die "wrong update key"
     [ "$(plist "$APP" SUFeedURL)" = "https://github.com/$REPOSITORY/releases/latest/download/appcast.xml" ] || die "wrong update address"
-    good "name, version, update key and update address"
+    [ -s "$APP/Contents/Resources/$(plist "$APP" CFBundleIconFile).icns" ] || die "the app has no icon"
+    [ -x "$APP/Contents/Resources/WavelaneAudio.driver/Contents/MacOS/WavelaneAudio" ] || die "the audio driver is not inside"
+    good "name, version, icon, driver, update key and update address"
 
     codesign --verify --deep --strict "$APP" || die "the signature does not hold"
     local file programs=0 recorders=0 about entitlements
