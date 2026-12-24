@@ -15,9 +15,20 @@ public struct DriverInstall: Sendable {
     /// started again. Sound stops for about a second and comes back by itself.
     public var restartAudio = "/usr/bin/killall coreaudiod || true"
 
-    public init() {}
+    /// What the driver's signature must say for it to be installed.
+    public var requirement: String
 
-    init(folder: String, owner: String, restartAudio: String) {
+    /// A driver with this identifier, signed by this team of Apple developers.
+    public static func requirement(identifier: String, team: String) -> String {
+        "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
+    }
+
+    public init(signedBy requirement: String) {
+        self.requirement = requirement
+    }
+
+    init(signedBy requirement: String, folder: String, owner: String, restartAudio: String) {
+        self.requirement = requirement
         self.folder = folder
         self.owner = owner
         self.restartAudio = restartAudio
@@ -25,19 +36,33 @@ public struct DriverInstall: Sendable {
 
     private var installed: String { "\(folder)/\(Self.bundleName)" }
 
-    /// Copies the driver at `source` beside the installed one and swaps the
-    /// two only when the copy is whole, so a failure leaves the old driver.
-    /// The copy drops the mark of a download: the app it comes from has
-    /// already been checked by macOS.
+    /// Copies the driver at `source` into a folder that only an administrator
+    /// can reach, checks there that the copy is whole and signed as
+    /// `requirement` says, and only then puts it in the old one's place. The
+    /// app's own folder can be written to by anyone using the Mac, so what is
+    /// trusted is the copy, never the original; a failure leaves the old
+    /// driver. The copy drops the mark of a download: it has just been checked.
     public func installScript(from source: String) -> String {
-        let incoming = Self.quoted(installed + ".incoming")
+        let staging = Self.quoted("\(folder)/.wavelane-incoming")
+        let incoming = Self.quoted("\(folder)/.wavelane-incoming/\(Self.bundleName)")
         let place = Self.quoted(installed)
+        let copyAndCheck = [
+            "/usr/bin/ditto \(Self.quoted(source)) \(incoming)",
+            "/usr/sbin/chown -R \(owner) \(staging)",
+            // No access lists, and nobody but the owner may write.
+            "/bin/chmod -RN \(incoming)",
+            "/bin/chmod -R u=rwX,go=rX \(incoming)",
+            "/usr/bin/codesign --verify --strict -R \(Self.quoted("=" + requirement)) \(incoming)",
+            "/usr/bin/xattr -dr com.apple.quarantine \(incoming)",
+        ].joined(separator: " && ")
         return [
             "/bin/mkdir -p \(Self.quoted(folder))",
-            "/bin/rm -rf \(incoming)",
-            "{ /usr/bin/ditto \(Self.quoted(source)) \(incoming) && /usr/bin/xattr -dr com.apple.quarantine \(incoming) && /usr/sbin/chown -R \(owner) \(incoming) || { /bin/rm -rf \(incoming); exit 1; }; }",
+            "/bin/rm -rf \(staging)",
+            "/bin/mkdir -m 700 \(staging)",
+            "{ \(copyAndCheck) || { /bin/rm -rf \(staging); exit 1; }; }",
             "/bin/rm -rf \(place)",
             "/bin/mv \(incoming) \(place)",
+            "/bin/rmdir \(staging)",
             "{ \(restartAudio); }",
         ].joined(separator: " && ")
     }

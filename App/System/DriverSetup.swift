@@ -1,5 +1,6 @@
 import AppKit
 import AudioEngine
+import Security
 
 /// Puts the audio driver that comes inside the app on the Mac, or takes it
 /// off again. macOS asks for an administrator's password in its own window;
@@ -29,15 +30,36 @@ enum DriverSetup {
         }
     }
 
-    /// The commands, as an administrator; nil when the app has no driver in it.
+    /// What a driver's signature must say to be installed: the driver of
+    /// this product, signed by whoever signed the program that is running.
+    /// Read from the running program, which macOS vouches for, and not from
+    /// a file in the app's folder, which could have been changed since.
+    static var requirement: String? {
+        var running: SecCode?
+        var onDisk: SecStaticCode?
+        var facts: CFDictionary?
+        guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
+              SecCodeCheckValidity(running, [], nil) == errSecSuccess,
+              SecCodeCopyStaticCode(running, [], &onDisk) == errSecSuccess, let onDisk,
+              SecCodeCopySigningInformation(onDisk, SecCSFlags(rawValue: kSecCSSigningInformation), &facts) == errSecSuccess,
+              let signature = facts as? [String: Any],
+              let team = signature[kSecCodeInfoTeamIdentifier as String] as? String,
+              let identifier = signature[kSecCodeInfoIdentifier as String] as? String, identifier.hasSuffix(".app")
+        else { return nil }
+        return DriverInstall.requirement(identifier: identifier.dropLast(4) + ".driver", team: team)
+    }
+
+    /// The commands, as an administrator; nil when the app has no driver in
+    /// it or is not signed by a developer.
     var script: String? {
+        guard let requirement = Self.requirement else { return nil }
         let commands: String
         switch self {
         case .install:
             guard let driver = Self.driverInApp else { return nil }
-            commands = DriverInstall().installScript(from: driver.path)
+            commands = DriverInstall(signedBy: requirement).installScript(from: driver.path)
         case .remove:
-            commands = DriverInstall().removeScript
+            commands = DriverInstall(signedBy: requirement).removeScript
         }
         return DriverInstall.appleScript(running: commands, asAdministrator: true, prompt: prompt)
     }
@@ -46,7 +68,7 @@ enum DriverSetup {
     /// engine sees the audio service start again and takes it from there.
     @MainActor func run() {
         guard let script, let appleScript = NSAppleScript(source: script) else {
-            return Self.tell(failure, "This copy of Wavelane has no audio driver inside it. Download Wavelane again.")
+            return Self.tell(failure, "This copy of Wavelane is incomplete or was changed after it was made. Download Wavelane again.")
         }
         var error: NSDictionary?
         appleScript.executeAndReturnError(&error)

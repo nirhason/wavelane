@@ -93,6 +93,26 @@ import Testing
         #expect(install.hasSuffix("with administrator privileges"))
         #expect(DriverSetup.remove.script?.contains("/Library/Audio/Plug-Ins/HAL/WavelaneAudio.driver") == true)
     }
+
+    @Test func onlyADriverSignedLikeTheAppItselfIsInstalled() throws {
+        let requirement = try #require(DriverSetup.requirement)
+        #expect(requirement.contains("identifier \"dev.wavelane.driver\""))
+        #expect(requirement.contains("certificate leaf[subject.OU] = "))
+
+        // The driver inside this very app passes; the app itself, which is
+        // signed by the same people but is not the driver, does not.
+        func passes(_ bundle: URL) throws -> Bool {
+            let check = Process()
+            check.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+            check.arguments = ["--verify", "--strict", "-R", "=" + requirement, bundle.path]
+            check.standardError = FileHandle.nullDevice
+            try check.run()
+            check.waitUntilExit()
+            return check.terminationStatus == 0
+        }
+        #expect(try passes(try #require(DriverSetup.driverInApp)))
+        #expect(try !passes(Bundle.main.bundleURL))
+    }
 }
 
 @MainActor @Suite struct RoutingModelTests {
