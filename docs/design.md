@@ -227,9 +227,12 @@ listener of one device.
 to is heard there twice, a moment apart. The window says so. To hear only the
 device, mute the app in the mixer: that does not reach the device.
 
-**Installing.** The driver is the only part that is not in the app. The app
-carries two packages: one puts `WavelaneAudio.driver` in
-`/Library/Audio/Plug-Ins/HAL`, the other takes it away. The driver's list of
+**Installing.** The driver is the only part that is installed outside the app.
+It comes inside the app, which copies `WavelaneAudio.driver` to
+`/Library/Audio/Plug-Ins/HAL` or takes it away, as an administrator: macOS asks
+for the password in its own window. (Installer packages were dropped before the
+first release: other Macs open them only when signed with a second
+certificate, and the app is already signed and checked by Apple.) The driver's list of
 devices stays behind in the audio service's own settings, which are not ours
 to edit; after a new installation the app puts it right.
 Both start the audio service again, which silences the Mac for about a
@@ -313,7 +316,7 @@ reason are recorded here.
 | M2 | Per-app strips: volume, mute, meters, boost, grouping, exclusions | Limiter and grouping tests, 8 apps at once |
 | M3 | Redirect, device priorities, per-device settings, profiles, login item, Safe Mode | Planner tests, 12 h soak |
 | M4 | 10-band EQ, balance, smart boost, system EQ, headphone correction import, sample rates, several outputs at once | Biquad response and null tests |
-| M5 | Driver, pkg installer, first stereo virtual device, routing window with the list editor | Bit-exact pass-thru, survives reboot, usable as a mic |
+| M5 | Driver, installed by the app, first stereo virtual device, routing window with the list editor | Bit-exact pass-thru, survives reboot, usable as a mic |
 | M6 | Matrix and cable editors, 2–64 channels, physical inputs, monitors | Matrix tests, 2 h drift soak |
 | M7 | AUv3 hosting, Shortcuts, hotkeys, updater, notarised 1.0 | Clean-machine install and uninstall |
 

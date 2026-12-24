@@ -24,26 +24,14 @@ targets:
       - path: App
     dependencies:
       - package: AudioEngine
+      # The audio driver comes inside the app, which installs it on request.
       - target: Driver
         link: false
-        embed: false
+        embed: true
+        codeSign: false
+        copy:
+          destination: resources
       - package: Sparkle
-    postBuildScripts:
-      # The app carries the packages that put its audio driver on the Mac and
-      # take it off again; the routing window opens them.
-      - name: Package the audio driver
-        script: |
-          "$SRCROOT/Scripts/build-installer.sh" "$BUILT_PRODUCTS_DIR/WavelaneAudio.driver" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
-        inputFiles:
-          - $(BUILT_PRODUCTS_DIR)/WavelaneAudio.driver/Contents/MacOS/WavelaneAudio
-          - $(SRCROOT)/Scripts/build-installer.sh
-          - $(SRCROOT)/Installer/install/postinstall
-          - $(SRCROOT)/Installer/uninstall/postinstall
-          - $(SRCROOT)/Installer/install.xml
-          - $(SRCROOT)/Installer/uninstall.xml
-        outputFiles:
-          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Install Wavelane Audio Driver.pkg
-          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Remove Wavelane Audio Driver.pkg
     info:
       path: App/Info.plist
       properties:

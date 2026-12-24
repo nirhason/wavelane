@@ -124,10 +124,10 @@ private struct AudioDriverSection: View {
             HStack {
                 Spacer()
                 if state != .ready {
-                    Button(state == .outdated ? "Update…" : "Install…") { DriverPackage.install.open() }
+                    Button(state == .outdated ? "Update…" : "Install…") { DriverSetup.install.run() }
                 }
                 if state != .missing {
-                    Button("Remove…") { DriverPackage.remove.open() }
+                    Button("Remove…") { DriverSetup.remove.run() }
                 }
             }
         } header: {

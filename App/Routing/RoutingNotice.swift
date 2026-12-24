@@ -49,19 +49,6 @@ enum RoutingNotice: Equatable {
     }
 }
 
-/// The packages that come inside the app. macOS's own installer opens them,
-/// and it is the one to ask for a password.
-enum DriverPackage: String {
-    case install = "Install Wavelane Audio Driver"
-    case remove = "Remove Wavelane Audio Driver"
-
-    var url: URL? { Bundle.main.url(forResource: rawValue, withExtension: "pkg") }
-
-    @MainActor func open() {
-        if let url { NSWorkspace.shared.open(url) }
-    }
-}
-
 struct RoutingNoticeView: View {
     let notice: RoutingNotice
     let onAction: () -> Void

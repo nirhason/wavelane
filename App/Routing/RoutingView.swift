@@ -33,7 +33,7 @@ extension RoutingModel {
     func act(on notice: RoutingNotice, device: VirtualDevice?) {
         switch notice {
         case .safeMode: mixer.send(.leaveSafeMode)
-        case .installDriver, .updateDriver: DriverPackage.install.open()
+        case .installDriver, .updateDriver: DriverSetup.install.run()
         case .allowMicrophone: SystemSettings.open(privacy: "Privacy_Microphone")
         case .allowAudio: SystemSettings.open(privacy: "Privacy_AudioCapture")
         case .stopped: if let device { mixer.send(.retryVirtualDevice(device.id)) }

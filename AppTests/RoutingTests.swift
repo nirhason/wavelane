@@ -85,9 +85,13 @@ import Testing
         #expect(RoutingNotice.choose(for: denied, device: off) == nil)
     }
 
-    @Test func bothPackagesAreInTheApp() {
-        #expect(DriverPackage.install.url != nil)
-        #expect(DriverPackage.remove.url != nil)
+    @Test func theDriverComesInsideTheAppAndIsInstalledFromThere() throws {
+        let driver = try #require(DriverSetup.driverInApp)
+        #expect(FileManager.default.isExecutableFile(atPath: driver.appending(path: "Contents/MacOS/WavelaneAudio").path))
+        let install = try #require(DriverSetup.install.script)
+        #expect(install.contains(driver.path))
+        #expect(install.hasSuffix("with administrator privileges"))
+        #expect(DriverSetup.remove.script?.contains("/Library/Audio/Plug-Ins/HAL/WavelaneAudio.driver") == true)
     }
 }
 
