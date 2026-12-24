@@ -19,7 +19,9 @@ Nothing below is public until the last step, which is done on GitHub by hand.
 
 ## Every release
 
-1. `Scripts/release.sh --set-version 1.1` (not for the first, which is 1.0).
+1. `Scripts/release.sh --set-version 1.1`. A version to try first is called
+   `1.1-beta.1`; it is released like any other, so that those who have it are
+   offered the next beta and then the finished version.
 2. Write `docs/releases/1.1.md`: what changed, for those who use the app, not
    for those who read the code. Say which bug was fixed; for a security fix
    say only "Security improvements" until most have updated.

@@ -4,6 +4,7 @@
 #
 #   Scripts/release.sh                     what is ready and what is missing
 #   Scripts/release.sh --set-version 1.1   the next version, and its build number
+#                                          (1.1-beta.1 for a version to try first)
 #   Scripts/release.sh practice            everything that needs no one else:
 #                                          build, sign, disk image, feed
 #   Scripts/release.sh build               the same, and Apple's notarization
@@ -36,7 +37,7 @@ DMG="$NAME-$VERSION.dmg"
 # ── The next version ─────────────────────────────────────────────────────
 
 set_version() {
-    [[ "$1" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "a version looks like 1.1 or 1.1.2"
+    [[ "$1" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-beta\.[0-9]+)?$ ]] || die "a version looks like 1.1, 1.1.2 or 1.1-beta.2"
     sed -i '' -e "s/^MARKETING_VERSION = .*/MARKETING_VERSION = $1/" \
         -e "s/^CURRENT_PROJECT_VERSION = .*/CURRENT_PROJECT_VERSION = $((BUILD + 1))/" "$CONFIG"
     good "$1, build $((BUILD + 1)). Next: write docs/releases/$1.md and commit both"

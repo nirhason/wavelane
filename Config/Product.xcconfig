@@ -10,7 +10,7 @@ SC_GITHUB_REPOSITORY = nirhason/wavelane
 
 // The version people see, and the build number that says which of two is
 // newer. `Scripts/release.sh --set-version 1.1` changes both.
-MARKETING_VERSION = 1.0
+MARKETING_VERSION = 1.0-beta.1
 CURRENT_PROJECT_VERSION = 1
 
 // Checks that an update was signed by us. The private half is in the owner's

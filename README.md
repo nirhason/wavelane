@@ -9,6 +9,9 @@ An audio mixer and router for macOS, in one app:
 
 Free and open source, for Apple Silicon Macs on macOS 26 and later.
 
+> **Beta.** This is the first public version, and so far it has run on one Mac.
+> Please [report](../../issues) what goes wrong on yours.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-dark.png">
@@ -25,12 +28,14 @@ Free and open source, for Apple Silicon Macs on macOS 26 and later.
 
 ## Install
 
-1. Download `Wavelane-1.0.dmg` from the
-   [latest release](../../releases/latest) and drag Wavelane to Applications.
+1. Download the disk image (`Wavelane-….dmg`) from the
+   [latest release](../../releases/latest), open it and drag Wavelane to
+   Applications.
 2. Open it. It lives in the menu bar; a short setup asks for the permissions
    it needs, one at a time.
 3. For virtual devices, open Routing and install the audio driver when it
-   offers to. This asks for your password once.
+   offers to. macOS asks for your password once, and sound pauses for about a
+   second.
 
 Wavelane checks for updates once a day and asks before installing one.
 
@@ -66,8 +71,9 @@ Wavelane checks for updates once a day and asks before installing one.
 - A virtual device takes only what you route into it, unless you let other apps
   play into it too.
 
-Virtual devices need a small audio driver. The app carries its installer and its
-remover and opens them when you ask; the mixer works without it.
+Virtual devices need a small audio driver. It comes inside the app, which
+installs it when you ask and removes it from Settings; the mixer works without
+it.
 
 ## Permissions and privacy
 
@@ -120,10 +126,11 @@ xcodebuild test -project Wavelane.xcodeproj -scheme App -derivedDataPath build
   speaker is heard a moment after a wired one.
 - An output that also has inputs, such as a headset or USB interface, gets no
   software volume yet if it has no volume control of its own.
-- When software volume starts, macOS may switch AirPods you are wearing to this
-  Mac. To avoid it, set the AirPods' "Connect to This Mac" option to "When Last
-  Connected to This Mac".
-
+- AirPods that are in your ears and connected to another device, such as an
+  iPhone, may switch to this Mac whenever Wavelane starts to control an app or
+  an output: macOS treats that like the start of a call. To avoid it, open
+  System Settings → Bluetooth → your AirPods and set "Connect to This Mac" to
+  "When Last Connected to This Mac".
 - "Let other apps play into it" keeps apps from using a virtual device by
   accident. It is not a security lock.
 - Two virtual devices cannot be chained into each other.
@@ -141,7 +148,6 @@ Virtual Devices → Remove. Then drag the app to the Trash.
 - `Packages/AudioEngine`: finds devices and manages audio sessions, in Swift 6.
 - `Packages/AudioCore`: the realtime audio processing, in C++20.
 - `Driver`: the virtual devices, an audio server plug-in in C++ on libASPL.
-- `Installer`: the packages that install and remove the driver.
 
 The reasoning behind it is in [docs/design.md](docs/design.md), and the
 measurements in [docs/spikes.md](docs/spikes.md).
